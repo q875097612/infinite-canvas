@@ -6,7 +6,7 @@ import { encodeArchiveInstall } from "@infinite-canvas/shared/work-archive";
 import { sha256 } from "@infinite-canvas/shared/utils/sha256";
 import type { CanvasDocument } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { chatSyncBaseline, serializeCanvasDocument, serializeStandaloneWork, serializeStorageData, storedChatSyncRecord, storedWorkSyncRecord, StorageError, workSyncBaseline, type ChatSyncRecord, type StorageChange, type StorageRecord, type StorageWrite, type WorkSyncRecord } from "@infinite-canvas/shared/storage-data";
-import { reportStorageError } from "./status";
+import { clearStorageError, reportStorageError } from "./status";
 import { saveArchivePreferences } from "./browser-archive";
 import { assetLibraryKey } from "@infinite-canvas/shared/sync-records";
 import { openLocalSocket } from "@workbench/lib/local-socket";
@@ -17,7 +17,11 @@ export function createHttpStorage(): StorageAdapter {
     const collections = new Map<string, StorageCollection>();
     const writes = new Map<string, Promise<unknown>>();
     const closeSocket = openLocalSocket("/api/storage/events", (type, data) => {
-        if (type === "ready") return listeners.forEach((callbacks) => callbacks.forEach((listener) => listener(null)));
+        if (type === "ready") {
+            // 服务端确认通道就绪，之前因断连弹出的提示可以收掉了。
+            clearStorageError();
+            return listeners.forEach((callbacks) => callbacks.forEach((listener) => listener(null)));
+        }
         const change = data as StorageChange;
         if (change.clientId === clientId) return;
         listeners.get(change.collection)?.forEach((listener) => listener(change.key));
