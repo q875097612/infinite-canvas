@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "@infinite-canvas/workbench/styles/app.css";
 
 import LoginPage from "@infinite-canvas/workbench/pages/login";
+import LandingPage from "@infinite-canvas/workbench/pages/landing";
 import { fetchMe } from "@infinite-canvas/workbench/services/auth/client";
 import { startLocal } from "@infinite-canvas/workbench/startup/local";
 import { useAuthStore } from "@infinite-canvas/workbench/stores/use-auth-store";
@@ -61,17 +62,33 @@ async function enterApp() {
     }
 }
 
+/** 未登录：先给只读首页，素材可以浏览；点任何创作入口再进登录页。 */
+function showLanding() {
+    reactRoot.render(
+        <Frame>
+            <LandingPage onSignIn={showLogin} />
+        </Frame>,
+    );
+}
+
+function showLogin() {
+    reactRoot.render(
+        <Frame>
+            <LoginPage
+                onSignedIn={(user) => {
+                    useAuthStore.getState().setUser(user);
+                    void enterApp();
+                }}
+                onBack={showLanding}
+            />
+        </Frame>,
+    );
+}
+
 async function boot() {
     const session = await fetchMe();
     if (session.status === "signed-out") {
-        reactRoot.render(
-            <Frame>
-                <LoginPage onSignedIn={(user) => {
-                    useAuthStore.getState().setUser(user);
-                    void enterApp();
-                }} />
-            </Frame>,
-        );
+        showLanding();
         return;
     }
     if (session.status === "unavailable") {

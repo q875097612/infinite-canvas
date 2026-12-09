@@ -15,7 +15,7 @@ const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,32}$/;
  * 登录页。沿用工作台的视觉语言：点阵背景、居中卡片、语义色 token。
  * 登录/注册成功后由调用方接手启动流程，不再整页刷新。
  */
-export default function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUser) => void }) {
+export default function LoginPage({ onSignedIn, onBack }: { onSignedIn: (user: SessionUser) => void; onBack?: () => void }) {
     const [mode, setMode] = useState<Mode>("sign-in");
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
@@ -147,6 +147,15 @@ export default function LoginPage({ onSignedIn }: { onSignedIn: (user: SessionUs
                             仅限授权人员使用
                         </p>
                     )}
+
+                    {onBack ? (
+                        <p className="mt-4 text-center">
+                            <button type="button" onClick={onBack} disabled={pending}
+                                className="text-xs text-stone-400 underline-offset-4 transition hover:text-stone-600 hover:underline disabled:pointer-events-none disabled:opacity-50 dark:text-stone-500 dark:hover:text-stone-300">
+                                返回首页浏览素材
+                            </button>
+                        </p>
+                    ) : null}
                 </section>
             </main>
         </div>
