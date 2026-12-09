@@ -56,6 +56,10 @@ export type ModelChannel = {
      * 按密钥独立管理的模型分组。
      */
     groups: ModelGroup[];
+    /**
+     * 系统渠道由管理员维护，所有人可用；用户只能选择，不能修改。
+     */
+    source?: "system";
 };
 
 export type ChannelSnapshot = { channels: ModelChannel[] };
@@ -66,7 +70,7 @@ export function modelConnectionFingerprint(token: string, channel: ModelChannel,
 }
 
 export const channelsSchema = z.array(z.object({
-    id: z.string(), name: z.string(), baseUrl: z.string(),
+    id: z.string(), name: z.string(), baseUrl: z.string(), source: z.literal("system").optional(),
     groups: z.array(z.object({
         id: z.string(), name: z.string(), apiKey: z.string(), hasApiKey: z.boolean().optional(),
         models: z.array(z.object({

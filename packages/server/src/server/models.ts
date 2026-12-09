@@ -7,7 +7,7 @@ import { channelsSchema, type ModelChannel } from "@infinite-canvas/shared/chann
 import { taskSubmissionSchema, localModelRequestSchema, modelErrorMessages, ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
-import { findChannelGroup, publicChannels, saveChannels } from "../models/channels.js";
+import { findChannelGroup, mergedChannels, publicChannels, saveChannels } from "../models/channels.js";
 import { executeModel } from "../models/execute.js";
 import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 import { ModelTasks, modelErrorInfo } from "../models/tasks.js";
@@ -64,7 +64,8 @@ export function mountModels(app: Express, storageOf: (req: any) => WorkspaceStor
     });
     app.get("/api/channels", async (req, res) => {
         const saved = await storageOf(req).read<ModelChannel[]>("privateChannels", "channels");
-        res.json(saved?.value ? { channels: publicChannels(saved.value) } : null);
+        // 没有任何用户渠道时返回 null，前端会写入默认渠道后再拉一次（这样系统渠道也能出现）。
+        res.json(saved?.value ? { channels: mergedChannels(saved.value, systemChannels) } : null);
     });
     app.put("/api/channels", async (req, res) => {
         const input = z.object({ channels: channelsSchema, clientId: z.string() }).safeParse(req.body);

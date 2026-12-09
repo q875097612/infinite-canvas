@@ -210,8 +210,8 @@ export function createModelGroup({ id = nanoid(), name = "新分组", apiKey = "
     return { id, name, apiKey, hasApiKey, models: normalizeChannelModels(models) };
 }
 
-export function createModelChannel({ id = nanoid(), name = "新渠道", baseUrl = "", groups = [] }: Partial<ModelChannel> = {}): ModelChannel {
-    return { id, name, baseUrl, groups: groups.map(createModelGroup) };
+export function createModelChannel({ id = nanoid(), name = "新渠道", baseUrl = "", groups = [], source }: Partial<ModelChannel> = {}): ModelChannel {
+    return { id, name, baseUrl, groups: groups.map(createModelGroup), ...(source ? { source } : {}) };
 }
 
 export function encodeGroupModel(groupId: string, model: string) {
@@ -275,7 +275,9 @@ export const channelWrites = createSettingsWriter(async (value: ModelChannel[]) 
     try {
         const saved = await channels.save(value);
         if (useConfigStore.getState().config.channels === value) {
-            useConfigStore.setState((state) => ({ config: withChannels(state.config, saved) }));
+            // 服务端只回用户渠道，系统渠道是只读的，保存后要留在本地列表里。
+            const system = value.filter((channel) => channel.source === "system");
+            useConfigStore.setState((state) => ({ config: withChannels(state.config, [...saved, ...system]) }));
         }
     } catch (error) {
         throw error instanceof StorageError ? error : new StorageError("STORAGE_UNAVAILABLE");
@@ -283,8 +285,13 @@ export const channelWrites = createSettingsWriter(async (value: ModelChannel[]) 
 });
 
 export async function loadChannelConfig() {
-    const saved = await channels.load();
-    const initial = saved === null ? await channels.save(defaultConfig.channels) : saved;
+    let saved = await channels.load();
+    if (saved === null) {
+        // 首次使用：先落默认渠道，再拉一次，这样系统渠道也会一起出现。
+        await channels.save(defaultConfig.channels);
+        saved = await channels.load();
+    }
+    const initial = saved ?? defaultConfig.channels;
     useConfigStore.setState((state) => ({ config: withChannels(state.config, initial.map(createModelChannel)) }));
     void importChannelFromUrl();
 }

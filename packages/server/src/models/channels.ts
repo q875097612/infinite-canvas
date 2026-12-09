@@ -6,9 +6,16 @@ export function publicChannels(channels: ModelChannel[]): ModelChannel[] {
     return channels.map((channel) => ({ ...channel, groups: channel.groups.map((group) => ({ ...group, apiKey: "", hasApiKey: Boolean(group.apiKey) })) }));
 }
 
+/** 用户自己的渠道在前（可编辑），系统渠道在后（只读）。同名 id 时用户渠道优先。 */
+export function mergedChannels(user: ModelChannel[], system: ModelChannel[]): ModelChannel[] {
+    const owned = new Set(user.map((channel) => channel.id));
+    return [...publicChannels(user), ...publicChannels(system).filter((channel) => !owned.has(channel.id)).map((channel) => ({ ...channel, source: "system" as const }))];
+}
+
 export async function saveChannels(storage: WorkspaceStorage, channels: ModelChannel[], clientId: string) {
     const previous = await storage.read<ModelChannel[]>("privateChannels", "channels");
-    const value = channels.map((channel) => ({ ...channel, groups: channel.groups.map((group) => {
+    // 系统渠道来自 shared/channels.json，不能写回用户记录，否则会被当成自己的渠道并可编辑。
+    const value = channels.filter((channel) => channel.source !== "system").map((channel) => ({ ...channel, groups: channel.groups.map((group) => {
         const saved = previous?.value?.find((item) => item.id === channel.id)?.groups.find((item) => item.id === group.id);
         if (!group.apiKey && group.hasApiKey && !saved?.apiKey) throw new StorageError("STORAGE_INVALID");
         return { ...group, apiKey: group.apiKey || (group.hasApiKey ? saved!.apiKey : ""), hasApiKey: undefined };
