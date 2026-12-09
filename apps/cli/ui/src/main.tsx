@@ -5,6 +5,7 @@ import "@infinite-canvas/workbench/styles/app.css";
 import LoginPage from "@infinite-canvas/workbench/pages/login";
 import { fetchMe } from "@infinite-canvas/workbench/services/auth/client";
 import { startLocal } from "@infinite-canvas/workbench/startup/local";
+import { useAuthStore } from "@infinite-canvas/workbench/stores/use-auth-store";
 
 const root = document.getElementById("root")!;
 // 登录页与主应用共用同一个 root：登录成功后只替换组件树，不再整页刷新，
@@ -65,7 +66,10 @@ async function boot() {
     if (session.status === "signed-out") {
         reactRoot.render(
             <Frame>
-                <LoginPage onSignedIn={() => void enterApp()} />
+                <LoginPage onSignedIn={(user) => {
+                    useAuthStore.getState().setUser(user);
+                    void enterApp();
+                }} />
             </Frame>,
         );
         return;
@@ -74,6 +78,8 @@ async function boot() {
         showFailure("暂时无法连接到工作台服务，请确认服务仍在运行。");
         return;
     }
+    // 登录态来自服务端 cookie，界面顶栏只需要一份用户名与角色。
+    if (session.status === "signed-in") useAuthStore.getState().setUser(session.user);
     await enterApp();
 }
 
