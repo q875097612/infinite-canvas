@@ -11,7 +11,8 @@ import { CanvasSession } from "./canvas/session.js";
 import { createCanvasHttpApp, mountEventSockets, type UserContext } from "./server/http.js";
 import { createUserRepository } from "./server/users.js";
 import { createCreditService, type CreditService } from "./credits/credits.js";
-import { loadSystemChannels } from "./models/system-channels.js";
+import { loadSystemChannels, saveSystemChannels } from "./models/system-channels.js";
+import { mountAdminChannels } from "./server/admin-channels.js";
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import type { AuthOptions } from "./server/auth.js";
 import { createStaticWeb } from "./server/web.js";
@@ -35,8 +36,9 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     const contexts = new Map<string, Promise<UserContext>>();
     // 注册赠送积分：默认 10，可用 SIGNUP_CREDITS 调整。
     const signupCredits = Number(process.env.SIGNUP_CREDITS ?? 10);
-    // 系统渠道在启动时读一次；管理员改文件后重启生效（热加载留到 P3）。
+    // 系统渠道在启动时读一次，管理员保存后原地更新；getter 保证已创建的实例也能读到新值。
     let systemChannels: ModelChannel[] = [];
+    const systemChannelsOf = () => systemChannels;
     const credits = new Map<string, CreditService>();
     const creditsOf = (userId: string): CreditService | undefined => {
         if (!db) return undefined;
@@ -66,7 +68,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         const pending = (async () => {
             const storage = storageOf(userId);
             const plugins = new PluginManager(storage, options.skipThirdPartyPlugins);
-            const tasks = new ModelTasks(storage, creditsOf(userId)?.billing(), systemChannels);
+            const tasks = new ModelTasks(storage, creditsOf(userId)?.billing(), systemChannelsOf);
             await tasks.ready;
             return { storage, plugins, tasks };
         })();
@@ -135,7 +137,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             sessions.set(userId, created);
             return created;
         };
-        http.on("request", createCanvasHttpApp(config, session, {
+        const app = createCanvasHttpApp(config, session, {
             contextFor,
             sessionFor: multiUser ? sessionOf : undefined,
             users: multiUser ? users : undefined,
@@ -145,10 +147,20 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             } : undefined,
             creditsFor: multiUser ? (userId) => creditsOf(userId) : undefined,
             database: multiUser ? db : undefined,
-            systemChannels,
+            systemChannels: systemChannelsOf,
+            mountExtra: multiUser ? (target) => mountAdminChannels(target, {
+                current: systemChannelsOf,
+                save: async (channels) => {
+                    await saveSystemChannels(options.dataDirectory, channels);
+                    // 原地替换：已经创建的 ModelTasks 通过 getter 也能读到新渠道。
+                    systemChannels = channels;
+                },
+                actorOf: (req) => (req as { user?: import("./server/users.js").StoredUser }).user,
+            }) : undefined,
             web: middleware,
             auth: options.auth,
-        }));
+        });
+        http.on("request", app);
         mountEventSockets(http, session, (userId) => storageOf(userId ?? ownerId), multiUser ? users : undefined, options.auth, multiUser ? sessionOf : undefined);
         await new Promise<void>((resolve, reject) => {
             http.once("error", reject);

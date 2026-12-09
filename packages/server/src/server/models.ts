@@ -22,7 +22,7 @@ async function logModelFailure(storage: WorkspaceStorage, line: string) {
     catch { /* 诊断日志失败不影响请求 */ }
 }
 
-export function mountModels(app: Express, storageOf: (req: any) => WorkspaceStorage, tasksOf: (req: any) => ModelTasks, systemChannels: ModelChannel[] = []) {
+export function mountModels(app: Express, storageOf: (req: any) => WorkspaceStorage, tasksOf: (req: any) => ModelTasks, systemChannels: () => ModelChannel[] = () => []) {
     app.post("/api/models/task", async (req, res) => {
         const input = taskSubmissionSchema.safeParse(req.body);
         if (!input.success) return void res.status(400).json({ error: { code: "MODEL_CONFIG_MISSING" } });
@@ -65,7 +65,7 @@ export function mountModels(app: Express, storageOf: (req: any) => WorkspaceStor
     app.get("/api/channels", async (req, res) => {
         const saved = await storageOf(req).read<ModelChannel[]>("privateChannels", "channels");
         // 没有任何用户渠道时返回 null，前端会写入默认渠道后再拉一次（这样系统渠道也能出现）。
-        res.json(saved?.value ? { channels: mergedChannels(saved.value, systemChannels) } : null);
+        res.json(saved?.value ? { channels: mergedChannels(saved.value, systemChannels()) } : null);
     });
     app.put("/api/channels", async (req, res) => {
         const input = z.object({ channels: channelsSchema, clientId: z.string() }).safeParse(req.body);
@@ -77,7 +77,7 @@ export function mountModels(app: Express, storageOf: (req: any) => WorkspaceStor
         if (!input.success) return void res.sendStatus(400);
         const signal = requestSignal(res);
         try {
-            const { channel, group } = await findChannelGroup(storageOf(req), input.data.groupId, systemChannels);
+            const { channel, group } = await findChannelGroup(storageOf(req), input.data.groupId, systemChannels());
             res.json(await fetchChannelModels(channel.baseUrl, group.apiKey, input.data.format, (url) => url, signal));
         } catch (error) {
             if (signal.aborted) return;
@@ -118,7 +118,7 @@ export function mountModels(app: Express, storageOf: (req: any) => WorkspaceStor
         const { groupId, model, protocol, stream, body } = input.data;
         const failure = { error: { type: "api_error", code: "MODEL_FAILED", message: modelErrorMessages.MODEL_FAILED } };
         try {
-            const { channel, group } = await findChannelGroup(storageOf(req), groupId, systemChannels);
+            const { channel, group } = await findChannelGroup(storageOf(req), groupId, systemChannels());
             if (!group.apiKey || !group.models.some((item) => item.name === model && item.capability === "text")) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
             const base = channel.baseUrl.replace(/\/+$/, "");
             const googleRoot = /\/v1(?:beta)?$/.test(base) ? base : `${base}/v1beta`;

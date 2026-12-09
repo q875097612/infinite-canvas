@@ -12,11 +12,11 @@ import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 import { findChannelGroup } from "./channels.js";
 
 export type RemoteVideo = { upstreamId: string; channelFingerprint: string; call: LocalModelRequest["call"] };
-type TaskOptions = { taskId?: string; remote?: RemoteVideo; onUpstream?: (entry: ModelCallUpstream) => void; systemChannels?: ModelChannel[] };
+type TaskOptions = { taskId?: string; remote?: RemoteVideo; onUpstream?: (entry: ModelCallUpstream) => void; /** 每次调用都重新取，管理员改完渠道立即生效。 */ systemChannels?: () => ModelChannel[] };
 
 export async function executeModel(storage: WorkspaceStorage, request: LocalModelRequest, signal: AbortSignal, onText: (text: string) => void, { taskId, remote, onUpstream, systemChannels }: TaskOptions = {}): Promise<ModelAsset | ModelAsset[] | string | RemoteVideo | { pending: true }> {
     if (remote && (!taskId || !remote.channelFingerprint)) throw new ModelExecutionError("MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED");
-    const { channel, group } = await findChannelGroup(storage, request.call.groupId, systemChannels);
+    const { channel, group } = await findChannelGroup(storage, request.call.groupId, systemChannels?.() ?? []);
     if (remote && remote.channelFingerprint !== await modelConnectionFingerprint(taskId!, channel, group)) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");
     const model = group.models.find((item) => item.name === request.call.model);
     if (!model || !group.apiKey || !channel.baseUrl) throw new ModelExecutionError("MODEL_CONFIG_MISSING");

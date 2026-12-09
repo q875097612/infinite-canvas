@@ -39,7 +39,7 @@ export class ModelTasks {
     private readonly watchdog: NodeJS.Timeout;
     readonly ready: Promise<void>;
 
-    constructor(private storage: WorkspaceStorage, private billing?: TaskBilling, private systemChannels: ModelChannel[] = []) {
+    constructor(private storage: WorkspaceStorage, private billing?: TaskBilling, private systemChannels: () => ModelChannel[] = () => []) {
         this.ready = this.restore();
         // 预占依赖任务状态：进程崩溃、上游无响应时状态会一直停在 running，
         // 额度就永久占着。定时把停滞任务收尾，别让用户看着"可用积分"越来越少。
@@ -113,7 +113,7 @@ export class ModelTasks {
                 let channelId = "";
                 let source: "user" | "system" = "user";
                 try {
-                    const found = await findChannelGroup(this.storage, request.call.groupId, this.systemChannels);
+                    const found = await findChannelGroup(this.storage, request.call.groupId, this.systemChannels());
                     channelId = found.channel.id;
                     source = found.source;
                 } catch { /* 渠道不存在时交给执行阶段报 MODEL_CONFIG_MISSING */ }

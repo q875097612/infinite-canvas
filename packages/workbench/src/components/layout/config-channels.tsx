@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { ExternalLink, Lock, Plus, Trash2 } from "lucide-react";
@@ -7,7 +8,9 @@ import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import { channelSponsors, type ChannelSponsor } from "@workbench/constant/channel-sponsors";
 import { modelCapabilityLabels } from "@workbench/constant/labels";
 import { ModelIcon } from "@workbench/components/model-icon";
-import { createModelChannel, createModelGroup, normalizeChannelModels, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
+import { createModelChannel, createModelGroup, normalizeChannelModels, replaceChannelLocally, setSystemChannels, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
+import { fetchSystemChannels, saveSystemChannels } from "@workbench/services/api/system-channels";
+import { useAuthStore } from "@workbench/stores/use-auth-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { ChannelEditorPanel } from "./channel-editor-panel";
 import { ChannelRemoveConfirmation } from "./channel-remove-confirmation";
@@ -22,16 +25,38 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
     const groupId = selectedChannel?.groups.find((group) => group.id === requestedSelection.groupId)?.id ?? selectedChannel?.groups[0]?.id;
     // 只有当前渠道真正有了模型才切到分组与模型列表；名称、地址、密钥的变化都留在赞助商视图。
     const newChannel = Boolean(selectedChannel && !selectedChannel.groups.some((group) => group.models.length));
-    // 系统渠道由管理员在服务器上维护，这里只读。
-    const readOnly = selectedChannel?.source === "system";
+    // 系统渠道普通用户只读；管理员可以直接改，保存走管理接口。
+    const isAdmin = useAuthStore((state) => state.user?.role === "admin");
+    const readOnly = selectedChannel?.source === "system" && !isAdmin;
     const saveChannels = (next: ModelChannel[]) => {
         if (signal.aborted) return;
         void updateChannels(next).catch(() => {
             if (!signal.aborted) toast.error("渠道尚未保存，请检查连接后重新修改，或刷新后重试。", { ...workbenchMessageOptions.error, id: "channel-save" });
         });
     };
+    // 合并接口里的系统渠道不带密钥；管理员需要真实密钥才能编辑与拉模型。
+    useEffect(() => {
+        if (!isAdmin) return;
+        let alive = true;
+        void fetchSystemChannels().then((list) => { if (alive) setSystemChannels(list); }).catch(() => undefined);
+        return () => { alive = false; };
+    }, [isAdmin]);
+
+    const persistSystemChannels = () => {
+        const channels = useConfigStore.getState().config.channels
+            .filter((item) => item.source === "system")
+            .map(({ source: _source, ...rest }) => rest);
+        void saveSystemChannels(channels).catch(() => {
+            if (!signal.aborted) toast.error("系统渠道没有保存成功，请检查数据目录权限后重试。", { ...workbenchMessageOptions.error, id: "system-channel-save" });
+        });
+    };
     const updateChannel = (channel: ModelChannel) => {
         const next = { ...channel, groups: channel.groups.map((group) => ({ ...group, models: normalizeChannelModels(group.models) })) };
+        if (next.source === "system") {
+            replaceChannelLocally(next);
+            persistSystemChannels();
+            return;
+        }
         saveChannels(useConfigStore.getState().config.channels.map((item) => item.id === channel.id ? next : item));
     };
     const addChannel = () => {

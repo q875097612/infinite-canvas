@@ -326,6 +326,21 @@ async function importChannelFromUrl() {
     useConfigStore.setState({ isConfigOpen: true, configSelection: { tab: "builtin:channels", channelId: channel.id, groupId: group.id }, autoFetchGroupId: apiKey ? group.id : null });
 }
 
+/** 用管理接口的完整系统渠道（含密钥）替换本地列表，供管理员编辑。 */
+export function setSystemChannels(channels: ModelChannel[]) {
+    useConfigStore.setState((state) => ({
+        config: withChannels(state.config, [
+            ...state.config.channels.filter((item) => item.source !== "system"),
+            ...channels.map((channel) => ({ ...channel, source: "system" as const })),
+        ]),
+    }));
+}
+
+/** 只改本地状态、不落盘：系统渠道走管理接口保存，不能混进用户渠道。 */
+export function replaceChannelLocally(channel: ModelChannel) {
+    useConfigStore.setState((state) => ({ config: withChannels(state.config, state.config.channels.map((item) => item.id === channel.id ? channel : item)) }));
+}
+
 export function updateChannels(value: ModelChannel[]) {
     value = value.map(createModelChannel);
     useConfigStore.setState((state) => ({ config: withChannels(state.config, value) }));

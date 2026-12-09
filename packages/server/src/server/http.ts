@@ -55,8 +55,10 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     creditsFor?: (userId: string) => CreditAccess | undefined;
     /** 积分定价库；只有多用户模式才有。 */
     database?: DatabaseSync;
-    /** 系统渠道：所有人可用，按定价扣积分。 */
-    systemChannels?: ModelChannel[];
+    /** 系统渠道：所有人可用，按定价扣积分。每次调用重新取，管理员保存后立即生效。 */
+    systemChannels?: () => ModelChannel[];
+    /** 在 404 兜底之前挂载额外路由（系统渠道等由启动层负责的接口）。 */
+    mountExtra?: (app: express.Express) => void;
     web?: RequestHandler;
     auth?: AuthOptions;
 }) {
@@ -161,7 +163,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
         app.use(express.json({ limit: "30mb" }));
         mountPlugins(app, (req) => contextOf(req).plugins);
-        mountModels(app, (req) => contextOf(req).storage, (req) => contextOf(req).tasks, options.systemChannels ?? []);
+        mountModels(app, (req) => contextOf(req).storage, (req) => contextOf(req).tasks, options.systemChannels ?? (() => []));
         mountWorkspaceConfig(app, (req) => contextOf(req).storage);
     }
     const sessionOf = (req: Request) => {
@@ -203,6 +205,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     });
     app.get("/mcp", (_req, res) => res.sendStatus(405));
     app.delete("/mcp", (_req, res) => res.sendStatus(405));
+    options?.mountExtra?.(app);
     if (options?.web) {
         const web = options.web;
         app.use((req, res, next) => req.path === "/api" || req.path.startsWith("/api/") ? next() : web(req, res, next));
