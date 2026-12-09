@@ -29,15 +29,19 @@ test("赠分按幂等键只入账一次，重复回执不改余额", async (t) =
     assert.equal(credits.grant(0, "signup_bonus"), 10);
 });
 
-test("单价先精确匹配渠道，再回落到通配，都没配就是免费", async (t) => {
+test("单价先精确匹配渠道，再渠道默认价、全局通配，都没配就是未定价", async (t) => {
     const { db, credits } = await fixture(t);
-    assert.equal(credits.unitPrice("ch1", "img"), 0);
+    // null 表示未定价：调用方据此拒绝使用，而不是当成免费
+    assert.equal(credits.unitPrice("ch1", "img"), null);
     price(db, "*", "img", 3);
     assert.equal(credits.unitPrice("ch1", "img"), 3);
     price(db, "ch2", "img", 5);
     assert.equal(credits.unitPrice("ch2", "img"), 5);
     assert.equal(credits.unitPrice("ch1", "img"), 3);
-    assert.equal(credits.unitPrice("ch1", "video"), 0);
+    price(db, "ch3", "*", 7);
+    assert.equal(credits.unitPrice("ch3", "img"), 7);
+    assert.equal(credits.unitPrice("ch3", "video"), 7);
+    assert.equal(credits.unitPrice("ch1", "video"), null);
 });
 
 test("预占只压可用额度，余额不足直接拒绝且不落任务", async (t) => {

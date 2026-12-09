@@ -17,11 +17,16 @@ export async function saveChannels(storage: WorkspaceStorage, channels: ModelCha
     return { channels: publicChannels(value) };
 }
 
-export async function findChannelGroup(storage: WorkspaceStorage, groupId: string) {
+export async function findChannelGroup(storage: WorkspaceStorage, groupId: string, system: ModelChannel[] = []) {
     const record = await storage.read<ModelChannel[]>("privateChannels", "channels");
     for (const channel of record?.value ?? []) {
         const group = channel.groups.find((item) => item.id === groupId);
-        if (group) return { channel, group };
+        if (group) return { channel, group, source: "user" as const };
+    }
+    // 用户自己的渠道优先；没命中才看系统渠道——只有系统渠道扣积分。
+    for (const channel of system) {
+        const group = channel.groups.find((item) => item.id === groupId);
+        if (group) return { channel, group, source: "system" as const };
     }
     throw new Error("MODEL_CONFIG_MISSING");
 }

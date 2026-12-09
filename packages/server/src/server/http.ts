@@ -5,6 +5,7 @@ import express, { type NextFunction, type Request, type RequestHandler, type Res
 import type { Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
+import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 import { mountStorage, watchStorage } from "./storage.js";
 import { mountModels } from "./models.js";
@@ -50,6 +51,8 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     creditsFor?: (userId: string) => { available: () => number } | undefined;
     /** 积分定价库；只有多用户模式才有。 */
     database?: DatabaseSync;
+    /** 系统渠道：所有人可用，按定价扣积分。 */
+    systemChannels?: ModelChannel[];
     web?: RequestHandler;
     auth?: AuthOptions;
 }) {
@@ -153,7 +156,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
         app.use(express.json({ limit: "30mb" }));
         mountPlugins(app, (req) => contextOf(req).plugins);
-        mountModels(app, (req) => contextOf(req).storage, (req) => contextOf(req).tasks);
+        mountModels(app, (req) => contextOf(req).storage, (req) => contextOf(req).tasks, options.systemChannels ?? []);
         mountWorkspaceConfig(app, (req) => contextOf(req).storage);
     }
     const sessionOf = (req: Request) => {

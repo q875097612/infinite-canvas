@@ -11,6 +11,8 @@ import { CanvasSession } from "./canvas/session.js";
 import { createCanvasHttpApp, mountEventSockets, type UserContext } from "./server/http.js";
 import { createUserRepository } from "./server/users.js";
 import { createCreditService, type CreditService } from "./credits/credits.js";
+import { loadSystemChannels } from "./models/system-channels.js";
+import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import type { AuthOptions } from "./server/auth.js";
 import { createStaticWeb } from "./server/web.js";
 import type { ServerConfig } from "./config.js";
@@ -33,6 +35,8 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     const contexts = new Map<string, Promise<UserContext>>();
     // 注册赠送积分：默认 10，可用 SIGNUP_CREDITS 调整。
     const signupCredits = Number(process.env.SIGNUP_CREDITS ?? 10);
+    // 系统渠道在启动时读一次；管理员改文件后重启生效（热加载留到 P3）。
+    let systemChannels: ModelChannel[] = [];
     const credits = new Map<string, CreditService>();
     const creditsOf = (userId: string): CreditService | undefined => {
         if (!db) return undefined;
@@ -62,7 +66,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         const pending = (async () => {
             const storage = storageOf(userId);
             const plugins = new PluginManager(storage, options.skipThirdPartyPlugins);
-            const tasks = new ModelTasks(storage, creditsOf(userId)?.billing());
+            const tasks = new ModelTasks(storage, creditsOf(userId)?.billing(), systemChannels);
             await tasks.ready;
             return { storage, plugins, tasks };
         })();
@@ -111,6 +115,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     })();
 
     try {
+        systemChannels = await loadSystemChannels(options.dataDirectory);
         if (!multiUser) {
             const storage = db
                 ? SqliteStorage.open({ db, dataDirectory: options.dataDirectory, ownerId })
@@ -140,6 +145,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             } : undefined,
             creditsFor: multiUser ? (userId) => creditsOf(userId) : undefined,
             database: multiUser ? db : undefined,
+            systemChannels,
             web: middleware,
             auth: options.auth,
         }));

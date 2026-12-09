@@ -12,8 +12,8 @@ import { randomUUID } from "node:crypto";
 type PricingRow = { credits: number; unit: string };
 
 export type TaskBilling = {
-    /** 单次调用的价格；未配置定价时为 0（免费）。 */
-    unitPrice(channelId: string, model: string): number;
+    /** 单次调用的价格；未配置定价时返回 null（该模型不可用）。 */
+    unitPrice(channelId: string, model: string): number | null;
     /** 预占一次调用；可用余额不足返回 false。 */
     reserve(taskId: string, unit: number, channelId: string, model: string): boolean;
     /** 结算：succeeded 是实际产出的数量。 */
@@ -50,11 +50,14 @@ export function createCreditService(db: DatabaseSync, userId: string) {
         return balance() - (heldOf.get(userId) as { held: number }).held;
     }
 
-    function unitPrice(channelId: string, model: string): number {
+    function unitPrice(channelId: string, model: string): number | null {
+        // 查找顺序：精确渠道 → 该渠道的默认价 → 全局通配；都没有就是未定价。
         const exact = priceOf.get(channelId, model) as PricingRow | undefined;
         if (exact) return exact.credits;
+        const channelDefault = priceOf.get(channelId, "*") as PricingRow | undefined;
+        if (channelDefault) return channelDefault.credits;
         const wildcard = priceOf.get("*", model) as PricingRow | undefined;
-        return wildcard?.credits ?? 0;
+        return wildcard?.credits ?? null;
     }
 
     function transaction<T>(run: () => T): T {

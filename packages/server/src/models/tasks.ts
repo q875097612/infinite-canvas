@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { ModelExecutionError, type LocalModelRequest, type ModelTaskTarget, type ModelTask, type ModelErrorCode } from "@infinite-canvas/shared/model-http";
 import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
+import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 import { logger } from "../utils/logger.js";
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
@@ -11,6 +12,10 @@ import type { TaskBilling } from "../credits/credits.js";
 
 type TaskRecord = { snapshot: ModelTask; fingerprint: string; remote?: RemoteVideo };
 type Worker = { controller: AbortController; started: Promise<void>; done: Promise<void> };
+
+/** 超过 30 分钟没有进展且没有 worker 在跑，视为卡死。 */
+const STALE_TASK_MS = 30 * 60_000;
+const STALE_SWEEP_INTERVAL_MS = 10 * 60_000;
 
 /** 一次请求实际产出的数量：批量图片是数组，文本/视频算一次。 */
 function deliveredCount(result: unknown): number {
@@ -31,10 +36,15 @@ export class ModelTasks {
     private closing = false;
     private writeFailures = new Set<string>();
     private observers = new Map<string, Set<() => void>>();
+    private readonly watchdog: NodeJS.Timeout;
     readonly ready: Promise<void>;
 
-    constructor(private storage: WorkspaceStorage, private billing?: TaskBilling) {
+    constructor(private storage: WorkspaceStorage, private billing?: TaskBilling, private systemChannels: ModelChannel[] = []) {
         this.ready = this.restore();
+        // 预占依赖任务状态：进程崩溃、上游无响应时状态会一直停在 running，
+        // 额度就永久占着。定时把停滞任务收尾，别让用户看着"可用积分"越来越少。
+        this.watchdog = setInterval(() => { void this.sweep(); }, STALE_SWEEP_INTERVAL_MS);
+        this.watchdog.unref?.();
     }
 
     private async restore() {
@@ -55,6 +65,34 @@ export class ModelTasks {
         }
     }
 
+    /**
+     * 把计费状态对齐到任务真实状态：
+     * - 已成功但没结算（进程恰好在保存与结算之间退出）→ 按结果补结算
+     * - 已失败/取消/中断 → 释放预占
+     * - 长时间没有进展且没有 worker 在跑 → 标记中断并释放
+     *
+     * 定时器每 10 分钟调一次；启动与测试也可以直接调用。
+     */
+    async sweep() {
+        if (this.closing || !this.billing) return;
+        const cutoff = Date.now() - STALE_TASK_MS;
+        for (const row of await this.storage.list("task")) {
+            const record = row.value as TaskRecord;
+            const { taskId, status } = record.snapshot;
+            if (status === "completed") {
+                this.billing.settle(taskId, deliveredCount(record.snapshot.result));
+                continue;
+            }
+            if (status === "failed" || status === "cancelled" || status === "interrupted") {
+                this.billing.release(taskId);
+                continue;
+            }
+            if (status !== "running" || record.snapshot.updatedAt > cutoff || this.workers.has(taskId)) continue;
+            await this.storage.save("task", row.key, { ...record, snapshot: { ...record.snapshot, status: "interrupted", code: "MODEL_TASK_INTERRUPTED", updatedAt: Date.now(), revision: randomUUID() } }, "models");
+            this.billing.release(taskId);
+        }
+    }
+
     async submit(taskId: string, request: LocalModelRequest, target?: ModelTaskTarget): Promise<ModelTask> {
         await this.ready;
         if (this.closing) throw new ModelExecutionError("MODEL_UNAVAILABLE");
@@ -70,11 +108,20 @@ export class ModelTasks {
                 return existing.value.snapshot;
             }
             // 先占额度再跑：余额不足直接拒绝，避免并发提交一起通过检查。
+            // 只有系统渠道计费；用户自带 Key 的渠道免费，也不做定价检查。
             if (this.billing) {
                 let channelId = "";
-                try { channelId = (await findChannelGroup(this.storage, request.call.groupId)).channel.id; } catch { /* 渠道不存在时交给执行阶段报 MODEL_CONFIG_MISSING */ }
-                const unit = this.billing.unitPrice(channelId, request.call.model);
-                if (!this.billing.reserve(taskId, unit, channelId, request.call.model)) throw new ModelExecutionError("MODEL_CREDIT_INSUFFICIENT");
+                let source: "user" | "system" = "user";
+                try {
+                    const found = await findChannelGroup(this.storage, request.call.groupId, this.systemChannels);
+                    channelId = found.channel.id;
+                    source = found.source;
+                } catch { /* 渠道不存在时交给执行阶段报 MODEL_CONFIG_MISSING */ }
+                if (source === "system") {
+                    const unit = this.billing.unitPrice(channelId, request.call.model);
+                    if (unit === null) throw new ModelExecutionError("MODEL_PRICING_MISSING");
+                    if (!this.billing.reserve(taskId, unit, channelId, request.call.model)) throw new ModelExecutionError("MODEL_CREDIT_INSUFFICIENT");
+                }
             }
             const createdAt = Date.now();
             const snapshot: ModelTask = { taskId, action, status: "running", model: request.call.model, target, createdAt, updatedAt: createdAt, revision: randomUUID() };
@@ -116,7 +163,7 @@ export class ModelTasks {
             try {
                 await started;
                 if (request) {
-                    const result = await executeModel(this.storage, request, signal, onText, { taskId, onUpstream: (entry) => upstream.push(entry) });
+                    const result = await executeModel(this.storage, request, signal, onText, { taskId, onUpstream: (entry) => upstream.push(entry), systemChannels: this.systemChannels });
                     await pendingWrite;
                     if (typeof result === "object" && "upstreamId" in result) {
                         record.remote = result;
@@ -131,7 +178,7 @@ export class ModelTasks {
                 const remote = record.remote!;
                 for (let attempt = 0; attempt < 120; attempt++) {
                     signal.throwIfAborted();
-                    const result = await executeModel(this.storage, { action: "video-query", call: remote.call }, signal, onText, { taskId, remote });
+                    const result = await executeModel(this.storage, { action: "video-query", call: remote.call }, signal, onText, { taskId, remote, systemChannels: this.systemChannels });
                     if (typeof result === "object" && "collection" in result) {
                         await save({ status: "completed", result });
                         this.billing?.settle(taskId, deliveredCount(result));
@@ -213,6 +260,7 @@ export class ModelTasks {
 
     async close() {
         this.closing = true;
+        clearInterval(this.watchdog);
         await this.ready;
         await Promise.allSettled(this.opening.values());
         for (const worker of this.workers.values()) worker.controller.abort();
