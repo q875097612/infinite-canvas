@@ -59,6 +59,94 @@ create table if not exists records (
 ) without rowid;
 create index if not exists records_list   on records(owner_id, collection, updated_at desc) where deleted_at is null;
 create index if not exists records_recent on records(owner_id, updated_at desc) where deleted_at is null;
+
+create table if not exists users (
+  id            text primary key,
+  username      text not null unique collate nocase,
+  password_hash text not null,
+  role          text not null default 'user',
+  created_at    text not null,
+  disabled      integer not null default 0,
+  token_version integer not null default 1,
+  quota_bytes   integer,
+  balance       integer not null default 0
+);
+
+create table if not exists model_pricing (
+  channel_id text    not null,
+  model      text    not null,
+  credits    integer not null,
+  unit       text    not null default 'call',
+  updated_at text    not null,
+  primary key (channel_id, model)
+);
+
+create table if not exists tasks (
+  id         text primary key,
+  owner_id   text not null references users(id) on delete cascade,
+  kind       text not null,
+  status     text not null,
+  quantity   integer not null default 1,
+  succeeded  integer not null default 0,
+  credits    integer not null,
+  created_at text not null,
+  updated_at text not null
+);
+create index if not exists tasks_owner_status on tasks(owner_id, status);
+
+create table if not exists shares (
+  token         text primary key,
+  owner_id      text not null references users(id) on delete cascade,
+  kind          text not null,
+  target_id     text not null,
+  passcode_hash text,
+  created_at    text not null,
+  expires_at    text,
+  revoked       integer not null default 0
+);
+create index if not exists shares_owner on shares(owner_id);
+
+create table if not exists usage (
+  owner_id   text primary key references users(id) on delete cascade,
+  bytes      integer not null default 0,
+  updated_at text not null
+);
+
+create table if not exists credit_ledger (
+  id              text primary key,
+  user_id         text not null references users(id) on delete cascade,
+  delta           integer not null,
+  reason          text not null,
+  ref_id          text,
+  idempotency_key text unique,
+  balance_after   integer not null,
+  created_at      text not null
+);
+create index if not exists ledger_user on credit_ledger(user_id, created_at desc);
+
+create table if not exists admin_audit (
+  id         text primary key,
+  actor_id   text not null,
+  action     text not null,
+  target_id  text,
+  detail     text,
+  created_at text not null
+);
+create index if not exists audit_created on admin_audit(created_at desc);
+
+create table if not exists orders (
+  id              text primary key,
+  user_id         text not null references users(id) on delete cascade,
+  amount_cents    integer not null,
+  credits         integer not null,
+  status          text not null,
+  provider        text,
+  provider_txn_id text,
+  created_at      text not null,
+  paid_at         text
+);
+create index if not exists orders_user on orders(user_id, created_at desc);
+create unique index if not exists orders_provider_txn on orders(provider, provider_txn_id) where provider_txn_id is not null;
 `;
 
 type Row = { key: string; value: string | null; project_id: string | null; updated_at: string; deleted_at: string | null };

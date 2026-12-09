@@ -1,19 +1,23 @@
-import { cp, mkdir, readdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { FsStorage, publicStorageCollections } from "./fs-storage.js";
 import { SqliteStorage } from "./sqlite-storage.js";
+import { createUserRepository, isValidUsername } from "../server/users.js";
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
 
 const privateCollections = ["privateChannels", "privateConfig", "task"] as const;
 const binaryCollections = ["images", "previews", "media"] as const;
 
 export type MigrationReport = {
+    ownerId: string;
     records: Record<string, number>;
     assets: number;
     plugins: boolean;
     channels: { system: boolean; user: boolean };
+    /** 从旧 auth.json 迁出的管理员用户名；没有旧密码时为 null。 */
+    admin: string | null;
 };
 
 function safeName(key: string) {
@@ -23,9 +27,11 @@ function safeName(key: string) {
 /**
  * 把文件系统工作区迁移成 SQLite + blobs。
  *
+ * - **先建管理员账号、再迁移数据**：数据要落在账号的真实 `id` 名下，
+ *   否则登录后读的是另一个 owner，什么也看不到。
  * - 幂等：目标 `app.db` 已存在时默认拒绝，需要显式 overwrite。
- * - 迁移期间服务必须是停的：`FsStorage.open` 会拿排他锁，服务在跑时这里直接抛 WORKSPACE_LOCKED。
- * - 原目录原样保留，回退时直接换回 `CANVAS_STORAGE=fs` 即可。
+ * - 迁移期间服务必须停：`FsStorage.open` 会拿排他锁，服务在跑时直接抛 WORKSPACE_LOCKED。
+ * - 原目录原样保留，回退时换回 `CANVAS_STORAGE=fs` 即可。
  */
 export async function migrateFsToSqlite(options: { dataDirectory: string; ownerId: string; overwrite?: boolean }): Promise<MigrationReport> {
     const dataDirectory = path.resolve(options.dataDirectory);
@@ -36,10 +42,27 @@ export async function migrateFsToSqlite(options: { dataDirectory: string; ownerI
 
     const source = await FsStorage.open(dataDirectory);
     const db = SqliteStorage.openDatabase(dataDirectory);
-    const target = SqliteStorage.open({ db, dataDirectory, ownerId: options.ownerId });
-    const report: MigrationReport = { records: {}, assets: 0, plugins: false, channels: { system: false, user: false } };
+    const report: MigrationReport = { ownerId: options.ownerId, records: {}, assets: 0, plugins: false, channels: { system: false, user: false }, admin: null };
 
     try {
+        // 0. 认证先行：旧 auth.json 的密码哈希变成管理员账号，数据要挂在这个账号的真实 id 下
+        const authPath = path.join(dataDirectory, "auth.json");
+        const raw = await readFile(authPath, "utf8").catch(() => null);
+        if (raw) {
+            const legacy = JSON.parse(raw) as { passwordHash?: unknown; secret?: unknown; secure?: unknown; user?: unknown };
+            if (typeof legacy.passwordHash === "string" && legacy.passwordHash) {
+                const username = typeof legacy.user === "string" && isValidUsername(legacy.user) ? legacy.user : "admin";
+                const created = createUserRepository(db).create({ username, passwordHash: legacy.passwordHash, role: "admin" });
+                if (created) {
+                    report.admin = created.username;
+                    report.ownerId = created.id;
+                    await writeFile(authPath, JSON.stringify({ secret: legacy.secret, secure: legacy.secure === true }, null, 2), { mode: 0o600 });
+                }
+            }
+        }
+
+        const target = SqliteStorage.open({ db, dataDirectory, ownerId: report.ownerId });
+
         // 1. 结构化集合（不含二进制）
         for (const collection of [...publicStorageCollections, ...privateCollections]) {
             if ((binaryCollections as readonly string[]).includes(collection)) continue;
@@ -75,7 +98,7 @@ export async function migrateFsToSqlite(options: { dataDirectory: string; ownerI
 
         // 4. 插件包目录：只搬插件本身，data/files 已经进了数据库
         const pluginsSource = path.join(dataDirectory, "plugins");
-        const pluginsTarget = path.join(dataDirectory, "blobs", safeName(options.ownerId), "plugins");
+        const pluginsTarget = path.join(dataDirectory, "blobs", safeName(report.ownerId), "plugins");
         if (existsSync(pluginsSource)) {
             await cp(pluginsSource, pluginsTarget, {
                 recursive: true,
@@ -100,8 +123,9 @@ export async function migrateFsToSqlite(options: { dataDirectory: string; ownerI
             target.importRecord("privateChannels", channels);
             report.channels.user = true;
         }
-    } finally {
+
         target.close();
+    } finally {
         db.close();
         await source.close();
     }
