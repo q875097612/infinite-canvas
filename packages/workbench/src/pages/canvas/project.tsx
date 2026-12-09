@@ -14,6 +14,7 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Dialog } from "radix-ui";
 import { CanvasDialog } from "@workbench/components/canvas/canvas-dialog";
+import { ImagePreviewViewer } from "@workbench/components/canvas/image-preview-viewer";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { ActiveConnectionPath, ConnectionPath } from "@workbench/components/canvas/canvas-connections";
@@ -1230,9 +1231,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 {imageEditors}
 
                 <CanvasDialog title="图片详情" open={Boolean(imagePreview)} onClose={() => imagePreview?.close()}>
-                    <div className="flex max-h-[80vh] items-center justify-center">
-                        {imagePreview?.url ? <img src={imagePreview.url} alt={imagePreview.title} className="max-h-[80vh] max-w-full object-contain" /> : imagePreview && <span className="p-6">正在读取图片…</span>}
-                    </div>
+                    <ImagePreviewViewer url={imagePreview?.url} title={imagePreview?.title ?? "图片"} />
                 </CanvasDialog>
 
                 {stopConfirmation && <CanvasDialog key={stopConfirmation.id} title="停止生成？" description="当前生成请求会被中断，已经生成完成的内容会保留。" open onClose={stopConfirmation.cancel}>
