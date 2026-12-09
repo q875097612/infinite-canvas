@@ -11,6 +11,8 @@ import { mountModels } from "./models.js";
 import { requestSignal } from "./request-signal.js";
 import { mountNetwork } from "./network.js";
 import { mountWorkspaceConfig } from "./workspace-config.js";
+import { mountPricing } from "./pricing.js";
+import type { DatabaseSync } from "node:sqlite";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
 import { AGENT_PROTOCOL_VERSION, CanvasSession } from "../canvas/session.js";
@@ -46,6 +48,8 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     onUserRegistered?: (user: StoredUser) => void;
     /** 读取用户可用积分，随登录态一起返回给前端。 */
     creditsFor?: (userId: string) => { available: () => number } | undefined;
+    /** 积分定价库；只有多用户模式才有。 */
+    database?: DatabaseSync;
     web?: RequestHandler;
     auth?: AuthOptions;
 }) {
@@ -127,6 +131,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
             if (!current) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
             res.json({ ok: true, user: userView(current) });
         });
+        if (options?.database) mountPricing(app, options.database, (req) => (req as AuthedRequest).user);
     }
     // 只为需要业务数据的请求解析上下文，静态资源和登录接口不建实例。
     app.use((req, _res, next) => {

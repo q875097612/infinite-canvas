@@ -139,6 +139,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                 creditsOf(user.id)?.grant(signupCredits, "signup_bonus", user.id, `signup:${user.id}`);
             } : undefined,
             creditsFor: multiUser ? (userId) => creditsOf(userId) : undefined,
+            database: multiUser ? db : undefined,
             web: middleware,
             auth: options.auth,
         }));

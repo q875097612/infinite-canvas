@@ -1,0 +1,33 @@
+import express, { type Express, type Request, type Response } from "express";
+import type { DatabaseSync } from "node:sqlite";
+import type { StoredUser } from "./users.js";
+
+/**
+ * 积分单价。管理员按模型名配置，对所有用户的同名模型生效（`channel_id = '*'`）；
+ * 按渠道精确覆盖留给后续后台，查询侧已经支持。
+ */
+export function mountPricing(app: Express, db: DatabaseSync, currentUser: (req: Request) => StoredUser | undefined) {
+    const list = db.prepare("select model, credits from model_pricing where channel_id = '*' order by model");
+    const upsert = db.prepare(`
+        insert into model_pricing (channel_id, model, credits, unit, updated_at) values ('*', ?, ?, 'call', ?)
+        on conflict (channel_id, model) do update set credits = excluded.credits, updated_at = excluded.updated_at
+    `);
+    const remove = db.prepare("delete from model_pricing where channel_id = '*' and model = ?");
+
+    app.get("/api/admin/pricing", (req: Request, res: Response) => {
+        if (currentUser(req)?.role !== "admin") return void res.status(403).json({ ok: false, error: { code: "FORBIDDEN", message: "只有管理员可以查看积分定价。" } });
+        res.json({ items: (list.all() as { model: string; credits: number }[]).map((row) => ({ model: row.model, credits: row.credits })) });
+    });
+
+    app.put("/api/admin/pricing", express.json({ limit: "64kb" }), (req: Request, res: Response) => {
+        if (currentUser(req)?.role !== "admin") return void res.status(403).json({ ok: false, error: { code: "FORBIDDEN", message: "只有管理员可以修改积分定价。" } });
+        const model = typeof req.body?.model === "string" ? req.body.model.trim() : "";
+        const credits = Number(req.body?.credits);
+        if (!model) return void res.status(400).json({ ok: false, error: { code: "INVALID_MODEL", message: "缺少模型名称。" } });
+        if (!Number.isInteger(credits) || credits < 0 || credits > 100000) return void res.status(400).json({ ok: false, error: { code: "INVALID_CREDITS", message: "积分需为 0–100000 之间的整数。" } });
+        // 0 表示免费：直接删掉这行，回到"未配置"的默认状态。
+        if (credits === 0) remove.run(model);
+        else upsert.run(model, credits, new Date().toISOString());
+        res.json({ ok: true, item: { model, credits } });
+    });
+}

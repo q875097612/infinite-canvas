@@ -14,6 +14,8 @@ import { ModelIcon } from "@workbench/components/model-icon";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { defaultCallScriptId, detectChannelModel } from "@workbench/lib/model-utils";
 import { channels } from "@workbench/services/channels/runtime";
+import { fetchPricing, savePricing } from "@workbench/services/api/pricing";
+import { useAuthStore } from "@workbench/stores/use-auth-store";
 import { channelWrites, createModelGroup, useConfigStore } from "@workbench/stores/use-config-store";
 import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-script-store";
 import { modelCapabilities } from "@infinite-canvas/shared/models";
@@ -42,8 +44,34 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel, spo
     const group = channel.groups.find((item) => item.id === groupId);
     const keyInputId = useId();
     const [keyDraft, setKeyDraft] = useState<string>();
+    // 积分单价只有管理员能改；普通用户看到的是按模型全局生效的价格，不需要展示。
+    const isAdmin = useAuthStore((state) => state.user?.role === "admin");
+    const [prices, setPrices] = useState<Record<string, number>>({});
     const visibleModels = group?.models.filter((model) => model.name.toLowerCase().includes(search.toLowerCase()));
     const selectedCount = visibleModels?.filter((model) => selected.has(model.name)).length;
+
+    useEffect(() => {
+        if (!isAdmin) return;
+        let alive = true;
+        void fetchPricing().then((items) => { if (alive) setPrices(Object.fromEntries(items.map((item) => [item.model, item.credits]))); });
+        return () => { alive = false; };
+    }, [isAdmin]);
+
+    const commitPrice = async (model: string, raw: string) => {
+        const credits = Number(raw);
+        if (!Number.isInteger(credits) || credits < 0 || credits > 100000) {
+            toast.error("积分需为 0–100000 之间的整数", workbenchMessageOptions.error);
+            return;
+        }
+        if ((prices[model] ?? 0) === credits) return;
+        setPrices((current) => ({ ...current, [model]: credits }));
+        try {
+            await savePricing(model, credits);
+            toast.success(credits === 0 ? `${model} 已设为免费` : `${model} 每次 ${credits} 积分`, workbenchMessageOptions.success);
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "积分单价没有保存成功。", workbenchMessageOptions.error);
+        }
+    };
 
     useEffect(() => {
         setFetched(null);
@@ -192,7 +220,7 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel, spo
                                 {visibleModels?.length ? visibleModels.map((model) => {
                                     const script = scripts.find((item) => item.id === (model.scriptId ?? defaultCallScriptId(model.name, model.capability)) && item.capability === model.capability);
                                     return (
-                                        <article key={model.name} className="grid min-w-[32rem] grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-center gap-3 rounded-lg border border-(--channel-line) px-3 py-2.5">
+                                        <article key={model.name} className={`grid ${isAdmin ? "min-w-[38rem] grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto_auto]" : "min-w-[32rem] grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto]"} items-center gap-3 rounded-lg border border-(--channel-line) px-3 py-2.5`}>
                                             <span className="flex min-w-0 items-center gap-2.5">
                                                 <input type="checkbox" className="workbench-checkbox size-4 shrink-0" aria-label={`选择模型 ${model.name}`} checked={selected.has(model.name)} onChange={(event) => selectModels([model.name], event.target.checked)} />
                                                 <ModelIcon model={model.name} className="size-5" />
@@ -204,6 +232,18 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel, spo
                                                 <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
                                             </SettingsButton>
                                             <ChannelSegments label={`${model.name} 的用途`} options={modelCapabilities} labels={modelCapabilityLabels} value={model.capability} onChange={(capability) => updateModel({ ...model, capability, scriptId: defaultCallScriptId(model.name, capability) })} />
+                                            {isAdmin ? <label className="flex shrink-0 items-center gap-1 text-xs text-(--channel-secondary)" title="每次成功生成的积分单价，0 表示免费">
+                                                <SettingsInput
+                                                    key={`${model.name}:${prices[model.name] ?? 0}`}
+                                                    type="number" min={0} max={100000} step={1}
+                                                    defaultValue={prices[model.name] ?? 0}
+                                                    aria-label={`${model.name} 的积分单价`}
+                                                    className="settings-network-field w-16 text-center text-xs! font-normal!"
+                                                    onBlur={(event) => void commitPrice(model.name, event.currentTarget.value)}
+                                                    onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur(); }}
+                                                />
+                                                积分
+                                            </label> : null}
                                             <ChannelRemoveConfirmation question={`移除模型「${model.name}」？`} action="移除" fallbackFocus={searchInput} onConfirm={() => removeModels(new Set([model.name]))}>
                                                 <SettingsButton type="button" variant="ghost" size="xs" className={styles.channelDelete} aria-label={`移除模型 ${model.name}`}><Trash2 aria-hidden className="size-3.5" />移除</SettingsButton>
                                             </ChannelRemoveConfirmation>
