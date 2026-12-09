@@ -232,8 +232,7 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel, spo
                                                 <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
                                             </SettingsButton>
                                             <ChannelSegments label={`${model.name} 的用途`} options={modelCapabilities} labels={modelCapabilityLabels} value={model.capability} onChange={(capability) => updateModel({ ...model, capability, scriptId: defaultCallScriptId(model.name, capability) })} />
-                                            {isAdmin ? <label className="flex shrink-0 items-center gap-1 text-xs text-(--channel-secondary)" title="每次成功生成的积分单价，0 表示免费">
-                                                <SettingsInput
+                                            {isAdmin ? <label className="flex shrink-0 items-center gap-1 text-xs text-(--channel-secondary)" title="每次生成的积分单价">                                                <SettingsInput
                                                     key={`${model.name}:${prices[model.name] ?? 0}`}
                                                     type="number" min={0} max={100000} step={1}
                                                     defaultValue={prices[model.name] ?? 0}

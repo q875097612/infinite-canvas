@@ -39,7 +39,6 @@ export default function LandingPage({ onSignIn }: { onSignIn: () => void }) {
                     <span className="text-sm font-semibold">无限画布</span>
                 </span>
                 <div className="flex items-center gap-2">
-                    <span className="hidden text-xs text-muted-foreground sm:inline">登录后即可开始创作</span>
                     <Button type="button" size="sm" onClick={onSignIn}>
                         <LogIn aria-hidden className="size-4" />
                         登录 / 注册
@@ -53,7 +52,7 @@ export default function LandingPage({ onSignIn }: { onSignIn: () => void }) {
                 </h1>
                 <button type="button" onClick={onSignIn}
                     className="mx-auto mt-8 flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-border bg-foreground/[0.03] px-5 py-4 text-left text-sm text-muted-foreground transition hover:border-foreground/30 hover:text-foreground">
-                    <span className="min-w-0 flex-1 truncate">描述你想完成的任务，登录后即可开始生成…</span>
+                    <span className="min-w-0 flex-1 truncate">描述你想完成的任务…</span>
                     <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-foreground px-3 py-1.5 text-xs font-medium text-background">
                         开始创作
                         <ArrowRight aria-hidden className="size-3.5" />
@@ -64,19 +63,13 @@ export default function LandingPage({ onSignIn }: { onSignIn: () => void }) {
             <section className="mt-16" aria-labelledby="landing-materials">
                 <div>
                     <h2 id="landing-materials" className="text-lg font-semibold">素材</h2>
-                    <p className="mt-1 text-xs text-muted-foreground">来自提示词库，登录后可加入我的资产</p>
+                    <p className="mt-1 text-xs text-muted-foreground">来自提示词库</p>
                 </div>
                 {loading ? <div className="mt-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
                     {Array.from({ length: 8 }, (_, item) => <div key={item} className="aspect-square animate-pulse rounded-xl bg-foreground/[0.05]" />)}
-                </div> : failed ? <p className="mt-4 rounded-xl border border-dashed border-border py-12 text-center text-sm text-muted-foreground">素材暂时无法加载。</p> : items.length ? <div className="mt-4">
+                </div> : failed ? <p className="mt-4 rounded-xl border border-dashed border-border py-12 text-center text-sm text-muted-foreground">素材暂时无法加载</p> : items.length ? <div className="mt-4">
                     <PromptMasonry items={items} onOpen={setSelected} onCopy={(item) => void copyText(item.prompt, "提示词已复制")} onSave={onSignIn} />
-                </div> : <div className="mt-4 rounded-xl border border-dashed border-border py-12 text-center">
-                    <p className="text-sm text-muted-foreground">素材还在从提示词库同步，稍后刷新即可看到。</p>
-                    <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onSignIn}>登录后浏览全部素材</Button>
-                </div>}
-                {!loading && !failed && items.length ? <p className="mt-6 text-center text-xs text-muted-foreground">
-                    登录后可以浏览完整素材库，并保存喜欢的提示词
-                </p> : null}
+                </div> : <p className="mt-4 rounded-xl border border-dashed border-border py-12 text-center text-sm text-muted-foreground">暂无素材</p>}
             </section>
         </div>
         <PromptDetailDialog prompt={selected} onClose={() => setSelected(null)} onCopy={(text) => void copyText(text, "提示词已复制")} onSaveAsset={onSignIn} />

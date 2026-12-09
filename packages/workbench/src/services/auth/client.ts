@@ -65,9 +65,9 @@ async function authorize(path: "/api/auth/login" | "/api/auth/register", credent
         const data = (await response.json().catch(() => null)) as { ok?: unknown; user?: Partial<SessionUser>; error?: { code?: unknown; message?: unknown } } | null;
         if (response.ok && data?.ok !== false) {
             const user = parseUser(data?.user);
-            return user ? { ok: true, user } : { ok: false, message: "服务返回的数据异常，请稍后重试。" };
+            return user ? { ok: true, user } : { ok: false, message: "登录失败，请稍后重试。" };
         }
-        if (response.status === 404) return { ok: false, message: "当前服务未启用账号登录，请检查部署配置。" };
+        if (response.status === 404) return { ok: false, message: "登录功能暂不可用。" };
         const code = typeof data?.error?.code === "string" ? data.error.code : undefined;
         // 服务端已经把错误文案写成人话，直接透传；没有就按状态码兜底。
         const message = typeof data?.error?.message === "string" && data.error.message
@@ -77,7 +77,7 @@ async function authorize(path: "/api/auth/login" | "/api/auth/register", credent
                 : "操作失败，请稍后重试。";
         return { ok: false, message, code };
     } catch {
-        return { ok: false, message: "无法连接到服务，请确认程序仍在运行。" };
+        return { ok: false, message: "无法连接到服务，请稍后重试。" };
     }
 }
 

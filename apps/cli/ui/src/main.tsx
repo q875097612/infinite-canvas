@@ -56,11 +56,11 @@ async function enterApp() {
         const { mountApp } = await import("./bootstrap");
         mountApp(reactRoot);
     } catch (error) {
+        // 技术细节只进控制台，界面上给一句能看懂的；同时留一份给"重试"后排查。
         console.error("[workbench] startup failed", error);
-        const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-        showFailure(`暂时无法打开工作台（${detail}）。请确认服务仍在运行，或稍后重试。`);
-    }
-}
+        try { localStorage.setItem("infinite-canvas:startup-error", error instanceof Error ? `${error.name}: ${error.message}` : String(error)); } catch { /* 隐私模式下写不进去 */ }
+        showFailure("无法打开工作台，请稍后重试。");
+    }}
 
 /** 未登录：先给只读首页，素材可以浏览；点任何创作入口再进登录页。 */
 function showLanding() {
@@ -92,7 +92,7 @@ async function boot() {
         return;
     }
     if (session.status === "unavailable") {
-        showFailure("暂时无法连接到工作台服务，请确认服务仍在运行。");
+        showFailure("无法连接到服务，请稍后重试。");
         return;
     }
     // 登录态来自服务端 cookie，界面顶栏只需要一份用户名与角色。

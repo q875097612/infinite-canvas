@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Loader2, LockKeyhole, UserPlus, UserRound } from "lucide-react";
+import { Loader2, LockKeyhole, UserPlus } from "lucide-react";
 
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
@@ -67,11 +67,8 @@ export default function LoginPage({ onSignedIn, onBack }: { onSignedIn: (user: S
                         <span aria-hidden className="size-5 bg-current" style={{ mask: "url(/logo.svg) center / contain no-repeat" }} />
                     </div>
                     <h1 className="text-center text-xl font-semibold tracking-normal">无限画布</h1>
-                    <p className="mt-2 text-center text-sm leading-6 text-stone-500 dark:text-stone-400">
-                        {signingUp ? "创建账号后即可开始创作" : "登录后继续你的画布"}
-                    </p>
 
-                    <form className="mt-7 space-y-3" onSubmit={submit}>
+                    <form className="mt-8 space-y-4" onSubmit={submit}>
                         <div className="space-y-1.5">
                             <Label htmlFor="access-username" className="text-xs text-stone-500 dark:text-stone-400">用户名</Label>
                             <Input
@@ -83,7 +80,6 @@ export default function LoginPage({ onSignedIn, onBack }: { onSignedIn: (user: S
                                 autoCapitalize="none"
                                 value={username}
                                 onChange={(event) => setUsername(event.target.value)}
-                                placeholder="your-name"
                                 disabled={pending}
                                 aria-invalid={error ? true : undefined}
                             />
@@ -96,7 +92,6 @@ export default function LoginPage({ onSignedIn, onBack }: { onSignedIn: (user: S
                                 autoComplete={signingUp ? "new-password" : "current-password"}
                                 value={password}
                                 onChange={(event) => setPassword(event.target.value)}
-                                placeholder="••••••••"
                                 disabled={pending}
                                 aria-invalid={error ? true : undefined}
                             />
@@ -110,7 +105,6 @@ export default function LoginPage({ onSignedIn, onBack }: { onSignedIn: (user: S
                                     autoComplete="new-password"
                                     value={confirm}
                                     onChange={(event) => setConfirm(event.target.value)}
-                                    placeholder="••••••••"
                                     disabled={pending}
                                     aria-invalid={error ? true : undefined}
                                 />
@@ -138,21 +132,16 @@ export default function LoginPage({ onSignedIn, onBack }: { onSignedIn: (user: S
                                 onClick={() => switchMode(signingUp ? "sign-in" : "sign-up")}
                                 disabled={pending}
                             >
-                                {signingUp ? "返回登录" : "立即注册"}
+                                {signingUp ? "返回登录" : "注册"}
                             </button>
                         </p>
-                    ) : (
-                        <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-[11px] leading-5 text-stone-400 dark:text-stone-500">
-                            <UserRound aria-hidden className="size-3" />
-                            仅限授权人员使用
-                        </p>
-                    )}
+                    ) : null}
 
                     {onBack ? (
-                        <p className="mt-4 text-center">
+                        <p className={registerEnabled ? "mt-3 text-center" : "mt-6 text-center"}>
                             <button type="button" onClick={onBack} disabled={pending}
                                 className="text-xs text-stone-400 underline-offset-4 transition hover:text-stone-600 hover:underline disabled:pointer-events-none disabled:opacity-50 dark:text-stone-500 dark:hover:text-stone-300">
-                                返回首页浏览素材
+                                返回首页
                             </button>
                         </p>
                     ) : null}

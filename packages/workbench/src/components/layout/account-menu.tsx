@@ -49,7 +49,7 @@ export function AccountMenu({ className, style }: { className?: string; style?: 
                     <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-stone-950 text-xs font-semibold text-white dark:bg-stone-100 dark:text-stone-950">{initial}</span>
                     <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium leading-5">{user.username}</p>
-                        <p className="text-[11px] leading-4 text-stone-500 dark:text-stone-400">{user.role === "admin" ? "管理员" : "普通成员"}</p>
+                        <p className="text-[11px] leading-4 text-stone-500 dark:text-stone-400">{user.role === "admin" ? "管理员" : "成员"}</p>
                     </div>
                 </div>
                 {credits !== null ? (
