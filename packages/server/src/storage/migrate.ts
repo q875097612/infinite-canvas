@@ -135,6 +135,14 @@ export async function migrateFsToSqlite(options: { dataDirectory: string; ownerI
             report.channels.user = true;
         }
 
+        // 6. 用量基线：配额判断读 usage 表，迁移后按实际占用写一次，否则老用户看起来是 0。
+        const usage = await target.inspectUsage();
+        const now = new Date().toISOString();
+        db.prepare(`
+            insert into usage (owner_id, bytes, updated_at) values (?, ?, ?)
+            on conflict(owner_id) do update set bytes = ?, updated_at = ?
+        `).run(report.ownerId, usage.contentBytes, now, usage.contentBytes, now);
+
         target.close();
     } finally {
         db.close();

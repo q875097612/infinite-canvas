@@ -282,8 +282,16 @@ export class SqliteStorage implements WorkspaceStorage {
         await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
         try {
             await pipeline(source, createWriteStream(temporary, { mode: 0o600 }));
+            const { size } = await stat(temporary);
+            // 同名替换只算增量；换了 mime 时旧路径也要删掉。
+            const previous = await this.read<{ mime: string }>(collection, key);
+            const previousPath = previous?.value ? this.binaryPath(collection, key, previous.value.mime) : null;
+            const previousSize = previousPath ? await stat(previousPath).then((info) => info.size).catch(() => 0) : 0;
+            this.assertQuota(size - previousSize);
+            if (previousPath && previousPath !== target) await rm(previousPath, { force: true });
             await rm(target, { force: true });
             await import("node:fs/promises").then(({ rename }) => rename(temporary, target));
+            this.adjustUsage(size - previousSize);
         } finally {
             await rm(temporary, { force: true });
         }
@@ -300,8 +308,31 @@ export class SqliteStorage implements WorkspaceStorage {
             const record = await this.read<{ mime: string }>(collection, key);
             // 记录软删，原件直接删——原件只被这条记录引用，留着没有意义。
             this.write(collection, { key, value: null, deletedAt: new Date().toISOString() }, clientId);
-            if (record?.value) await rm(this.binaryPath(collection, key, record.value.mime), { force: true });
+            if (!record?.value) return;
+            const file = this.binaryPath(collection, key, record.value.mime);
+            const size = await stat(file).then((info) => info.size).catch(() => 0);
+            await rm(file, { force: true });
+            this.adjustUsage(-size);
         });
+    }
+
+    // ---------- 配额 ----------
+
+    /** 没有账号行（本地单用户模式）或没设配额时不限制。 */
+    private assertQuota(delta: number) {
+        if (delta <= 0) return;
+        const row = this.db.prepare("select quota_bytes as quota, coalesce((select bytes from usage where owner_id = users.id), 0) as used from users where id = ?").get(this.ownerId) as { quota: number | null; used: number } | undefined;
+        if (!row || row.quota === null) return;
+        if (row.used + delta > row.quota) throw new StorageError("STORAGE_QUOTA_EXCEEDED");
+    }
+
+    private adjustUsage(delta: number) {
+        if (delta === 0) return;
+        const now = new Date().toISOString();
+        this.db.prepare(`
+            insert into usage (owner_id, bytes, updated_at) values (?, max(0, ?), ?)
+            on conflict(owner_id) do update set bytes = max(0, bytes + ?), updated_at = ?
+        `).run(this.ownerId, delta, now, delta, now);
     }
 
     async openAsset(collection: string, key: string) {

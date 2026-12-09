@@ -126,7 +126,7 @@ export type StorageRecord<T = unknown> = { key: string; updatedAt?: string; dele
 export type StorageChange = { collection: string; key: string; clientId: string };
 
 export class StorageError extends Error {
-    constructor(public code: "STORAGE_UNAVAILABLE" | "STORAGE_FILE_EXISTS" | "STORAGE_INVALID" | "STORAGE_WORK_TIME_MISSING" | "STORAGE_CHAT_PROJECT_MISSING" | "STORAGE_CHAT_DELETED" | "WORKSPACE_LOCKED") {
+    constructor(public code: "STORAGE_UNAVAILABLE" | "STORAGE_FILE_EXISTS" | "STORAGE_INVALID" | "STORAGE_WORK_TIME_MISSING" | "STORAGE_CHAT_PROJECT_MISSING" | "STORAGE_CHAT_DELETED" | "STORAGE_QUOTA_EXCEEDED" | "WORKSPACE_LOCKED") {
         super({
             STORAGE_UNAVAILABLE: "暂时无法保存或读取，请确认本地程序仍在运行、目录可写，然后重试。",
             STORAGE_FILE_EXISTS: "此位置已有文件，请核对现有内容。",
@@ -134,6 +134,7 @@ export class StorageError extends Error {
             STORAGE_WORK_TIME_MISSING: "有独立作品缺少保存时间，请打开该作品，编辑并保存后再同步。",
             STORAGE_CHAT_PROJECT_MISSING: "有旧会话删除记录无法确认所属画布。请保留原工作区，将需要的画布导出并导入新工作区后再同步。",
             STORAGE_CHAT_DELETED: "这段对话已删除，请新建对话后继续。",
+            STORAGE_QUOTA_EXCEEDED: "存储空间已满，请删除一些素材或联系管理员扩容。",
             WORKSPACE_LOCKED: "这个目录已被占用，请先退出使用它的本地程序。",
         }[code]);
     }
