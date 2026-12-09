@@ -105,7 +105,8 @@ create table if not exists shares (
   passcode_hash text,
   created_at    text not null,
   expires_at    text,
-  revoked       integer not null default 0
+  revoked       integer not null default 0,
+  views         integer not null default 0
 );
 create index if not exists shares_owner on shares(owner_id);
 
@@ -188,6 +189,9 @@ export class SqliteStorage implements WorkspaceStorage {
         for (const [name, definition] of additions) {
             if (!columns.has(name)) db.exec(`alter table tasks add column ${name} ${definition}`);
         }
+        // 分享的浏览量是后加的列，老库补上。
+        const shareColumns = new Set((db.prepare("pragma table_info(shares)").all() as { name: string }[]).map((row) => row.name));
+        if (!shareColumns.has("views")) db.exec("alter table shares add column views integer not null default 0");
     }
 
     /** 打开（或创建）数据目录下的 app.db，并应用 schema。 */

@@ -2,12 +2,14 @@ import { useLayoutEffect } from "react";
 import { useNavigate, type NavigateFunction } from "react-router-dom";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { Home, Images, Redo2, Undo2 } from "lucide-react";
+import { Home, Images, Redo2, Share2, Undo2 } from "lucide-react";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasUndo, canvasRedo, menus } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
+import { useAuthStore } from "@workbench/stores/use-auth-store";
+import { useShareDialogStore } from "@workbench/stores/use-share-dialog-store";
 
 export function registerCanvasProjectMenu(session: CanvasSession, navigate: NavigateFunction, feedback: Pick<typeof toast, "error"> = toast) {
     let active = true;
@@ -28,6 +30,8 @@ export function registerCanvasProjectMenu(session: CanvasSession, navigate: Navi
                 const defaults: PluginMenuItem[] = [
                     { id: "builtin:home", type: "action", icon: <Home />, title: "主页", run: () => navigate("/") },
                     { id: "builtin:projects", type: "action", icon: <Images />, title: "我的画布", run: () => navigate("/canvas") },
+                    // 分享链接依赖多用户服务端的分享接口，本地单用户模式没有登录态就没有这一项。
+                    ...(useAuthStore.getState().user ? [{ id: "builtin:share", type: "action" as const, icon: <Share2 />, title: "分享", run: () => useShareDialogStore.getState().open(canvas.projectId) }] : []),
                     { id: "builtin:project:separator", type: "separator" },
                     { id: "builtin:history:separator", type: "separator" },
                     {

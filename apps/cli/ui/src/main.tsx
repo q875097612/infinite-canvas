@@ -86,6 +86,13 @@ function showLogin() {
 }
 
 async function boot() {
+    // 分享页是发给没有账号的人的，先于登录态判断；它只需要公开分享接口。
+    const share = /^\/s\/([A-Za-z0-9_-]{1,64})\/?$/.exec(location.pathname);
+    if (share) {
+        const { default: SharePage } = await import("@infinite-canvas/workbench/pages/share");
+        reactRoot.render(<Frame><SharePage token={share[1]} /></Frame>);
+        return;
+    }
     const session = await fetchMe();
     if (session.status === "signed-out") {
         showLanding();

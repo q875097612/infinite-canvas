@@ -14,6 +14,7 @@ import { mountNetwork } from "./network.js";
 import { mountWorkspaceConfig } from "./workspace-config.js";
 import { mountPricing } from "./pricing.js";
 import { mountAdminUsers } from "./admin-users.js";
+import { mountShares } from "./shares.js";
 import type { DatabaseSync } from "node:sqlite";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
@@ -37,10 +38,12 @@ export type CreditAccess = { available(): number; grant(amount: number, reason: 
 
 const AUTH_TTL_SECONDS = 30 * 24 * 60 * 60;
 
-/** 需要登录的路径：除登录/注册/品牌接口以外的全部 API 与画布/MCP 通道。 */
+/** 需要登录的路径：除登录/注册/品牌接口与公开分享以外的全部 API 与画布/MCP 通道。 */
 function requireLogin(path: string): boolean {
     if (path === "/api/site") return false;
     if (path.startsWith("/api/auth/")) return false;
+    // 公开分享本身就是发给没登录的人的。
+    if (path.startsWith("/api/public/")) return false;
     return path === "/mcp" || path.startsWith("/api/") || path.startsWith("/canvas/");
 }
 
@@ -55,6 +58,8 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     creditsFor?: (userId: string) => CreditAccess | undefined;
     /** 积分定价库；只有多用户模式才有。 */
     database?: DatabaseSync;
+    /** 按用户取存储：分享公开访问时以被分享者为所有者读取画布。 */
+    storageFor?: (userId: string) => WorkspaceStorage;
     /** 系统渠道：所有人可用，按定价扣积分。每次调用重新取，管理员保存后立即生效。 */
     systemChannels?: () => ModelChannel[];
     /** 在 404 兜底之前挂载额外路由（系统渠道等由启动层负责的接口）。 */
@@ -142,6 +147,16 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         });
         if (options?.database) mountPricing(app, options.database, (req) => (req as AuthedRequest).user);
         if (options?.creditsFor) mountAdminUsers(app, { users: users!, creditsFor: options.creditsFor, actorOf: (req) => (req as AuthedRequest).user });
+        // 分享：需要数据库、按用户读取画布，以及会话签名密钥来做验证码放行票据。
+        if (options?.database && options.storageFor) {
+            mountShares(app, {
+                db: options.database,
+                storageOf: options.storageFor,
+                actorOf: (req) => (req as AuthedRequest).user,
+                secret: auth!.secret,
+                secure: auth!.secure === true,
+            });
+        }
     }
     // 只为需要业务数据的请求解析上下文，静态资源和登录接口不建实例。
     app.use((req, _res, next) => {
