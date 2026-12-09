@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { ModelExecutionError, type LocalModelRequest, type ModelTaskTarget, type ModelTask, type ModelErrorCode } from "@infinite-canvas/shared/model-http";
 import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
-import type { FsStorage } from "../storage/fs-storage.js";
+import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 import { logger } from "../utils/logger.js";
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import { executeModel, type RemoteVideo } from "./execute.js";
@@ -26,7 +26,7 @@ export class ModelTasks {
     private observers = new Map<string, Set<() => void>>();
     readonly ready: Promise<void>;
 
-    constructor(private storage: FsStorage) {
+    constructor(private storage: WorkspaceStorage) {
         this.ready = this.restore();
     }
 

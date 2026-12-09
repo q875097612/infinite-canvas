@@ -5,7 +5,7 @@ import express, { type NextFunction, type Request, type RequestHandler, type Res
 import type { Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
-import type { FsStorage } from "../storage/fs-storage.js";
+import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 import { mountStorage, watchStorage } from "./storage.js";
 import { mountModels } from "./models.js";
 import { requestSignal } from "./request-signal.js";
@@ -27,7 +27,7 @@ function requireLogin(path: string): boolean {
     return path === "/mcp" || path.startsWith("/api/") || path.startsWith("/canvas/");
 }
 
-export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession, options?: { storage: FsStorage; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager; auth?: AuthOptions }) {
+export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession, options?: { storage: WorkspaceStorage; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager; auth?: AuthOptions }) {
     const app = express();
     app.disable("x-powered-by");
     const auth = options?.auth;
@@ -131,7 +131,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
 }
 
 // 推送改用 WebSocket：浏览器对同一地址最多 6 个普通连接，长连接会让多开的页面卡住，WebSocket 不占这部分名额。
-export function mountEventSockets(http: Server, session: CanvasSession, storage: FsStorage, auth?: AuthOptions) {
+export function mountEventSockets(http: Server, session: CanvasSession, storage: WorkspaceStorage, auth?: AuthOptions) {
     const sockets = new WebSocketServer({ noServer: true });
     http.on("upgrade", (req, socket, head) => {
         const url = new URL(req.url!, "http://127.0.0.1");

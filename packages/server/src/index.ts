@@ -5,6 +5,8 @@ import path from "node:path";
 import { createServer, type Server } from "node:http";
 import type { RequestHandler } from "express";
 import { FsStorage } from "./storage/fs-storage.js";
+import { SqliteStorage } from "./storage/sqlite-storage.js";
+import type { WorkspaceStorage } from "./storage/workspace-storage.js";
 import { CanvasSession } from "./canvas/session.js";
 import { createCanvasHttpApp, mountEventSockets } from "./server/http.js";
 import type { AuthOptions } from "./server/auth.js";
@@ -17,7 +19,11 @@ export type LocalWeb = { directory: string } | { create: (http: Server) => Promi
 
 export async function startLocalServer(options: { dataDirectory: string; web: LocalWeb; port: number; host?: string; auth?: AuthOptions; skipThirdPartyPlugins?: boolean; mcp?: ServerConfig["mcp"] }) {
     if ("directory" in options.web) await access(path.join(options.web.directory, "index.html"));
-    const storage = await FsStorage.open(options.dataDirectory);
+    // 存储后端：默认文件系统（本地 CLI 与现有部署），CANVAS_STORAGE=sqlite 切到数据库。
+    const db = process.env.CANVAS_STORAGE === "sqlite" ? SqliteStorage.openDatabase(options.dataDirectory) : undefined;
+    const storage: WorkspaceStorage = db
+        ? SqliteStorage.open({ db, dataDirectory: options.dataDirectory, ownerId: process.env.CANVAS_OWNER_ID ?? "default" })
+        : await FsStorage.open(options.dataDirectory);
     const plugins = new PluginManager(storage, options.skipThirdPartyPlugins);
     let tasks: ModelTasks | undefined;
     const config: ServerConfig = { url: `http://127.0.0.1:${options.port}`, mcp: options.mcp };
@@ -34,6 +40,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                     await plugins.close();
                 } finally {
                     const results = await Promise.allSettled([storage.close(), web?.close()]);
+                    db?.close();
                     for (const result of results) if (result.status === "rejected") throw result.reason;
                 }
             }

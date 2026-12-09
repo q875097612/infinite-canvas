@@ -7,13 +7,13 @@ import { modelConnectionFingerprint } from "@infinite-canvas/shared/channels";
 import { ModelExecutionError, type LocalModelRequest, type ModelAsset, type ModelSource } from "@infinite-canvas/shared/model-http";
 import type { WorkspaceConfig } from "@infinite-canvas/shared/workspace-config";
 import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
-import type { FsStorage } from "../storage/fs-storage.js";
+import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 import { findChannelGroup } from "./channels.js";
 
 export type RemoteVideo = { upstreamId: string; channelFingerprint: string; call: LocalModelRequest["call"] };
 type TaskOptions = { taskId?: string; remote?: RemoteVideo; onUpstream?: (entry: ModelCallUpstream) => void };
 
-export async function executeModel(storage: FsStorage, request: LocalModelRequest, signal: AbortSignal, onText: (text: string) => void, { taskId, remote, onUpstream }: TaskOptions = {}): Promise<ModelAsset | ModelAsset[] | string | RemoteVideo | { pending: true }> {
+export async function executeModel(storage: WorkspaceStorage, request: LocalModelRequest, signal: AbortSignal, onText: (text: string) => void, { taskId, remote, onUpstream }: TaskOptions = {}): Promise<ModelAsset | ModelAsset[] | string | RemoteVideo | { pending: true }> {
     if (remote && (!taskId || !remote.channelFingerprint)) throw new ModelExecutionError("MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED");
     const { channel, group } = await findChannelGroup(storage, request.call.groupId);
     if (remote && remote.channelFingerprint !== await modelConnectionFingerprint(taskId!, channel, group)) throw new ModelExecutionError("MODEL_VIDEO_CONNECTION_CHANGED");

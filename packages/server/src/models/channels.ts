@@ -1,12 +1,12 @@
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
-import type { FsStorage } from "../storage/fs-storage.js";
+import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 
 export function publicChannels(channels: ModelChannel[]): ModelChannel[] {
     return channels.map((channel) => ({ ...channel, groups: channel.groups.map((group) => ({ ...group, apiKey: "", hasApiKey: Boolean(group.apiKey) })) }));
 }
 
-export async function saveChannels(storage: FsStorage, channels: ModelChannel[], clientId: string) {
+export async function saveChannels(storage: WorkspaceStorage, channels: ModelChannel[], clientId: string) {
     const previous = await storage.read<ModelChannel[]>("privateChannels", "channels");
     const value = channels.map((channel) => ({ ...channel, groups: channel.groups.map((group) => {
         const saved = previous?.value?.find((item) => item.id === channel.id)?.groups.find((item) => item.id === group.id);
@@ -17,7 +17,7 @@ export async function saveChannels(storage: FsStorage, channels: ModelChannel[],
     return { channels: publicChannels(value) };
 }
 
-export async function findChannelGroup(storage: FsStorage, groupId: string) {
+export async function findChannelGroup(storage: WorkspaceStorage, groupId: string) {
     const record = await storage.read<ModelChannel[]>("privateChannels", "channels");
     for (const channel of record?.value ?? []) {
         const group = channel.groups.find((item) => item.id === groupId);

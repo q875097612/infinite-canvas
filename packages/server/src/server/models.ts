@@ -9,7 +9,7 @@ import { StorageError } from "@infinite-canvas/shared/storage-data";
 import type { ModelCallUpstream } from "@infinite-canvas/shared/model-calls";
 import { findChannelGroup, publicChannels, saveChannels } from "../models/channels.js";
 import { executeModel } from "../models/execute.js";
-import type { FsStorage } from "../storage/fs-storage.js";
+import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 import { ModelTasks, modelErrorInfo } from "../models/tasks.js";
 
 import { appendFile } from "node:fs/promises";
@@ -17,12 +17,12 @@ import path from "node:path";
 import { requestSignal } from "./request-signal.js";
 
 /** 模型失败的完整诊断只写私有日志；页面只收到错误码与模型服务返回的错误说明。 */
-async function logModelFailure(storage: FsStorage, line: string) {
+async function logModelFailure(storage: WorkspaceStorage, line: string) {
     try { await appendFile(path.join(storage.directory, "private", "model-diagnostics.log"), `${new Date().toISOString()} ${line.slice(0, 1000)}\n`, "utf8"); }
     catch { /* 诊断日志失败不影响请求 */ }
 }
 
-export function mountModels(app: Express, storage: FsStorage, tasks: ModelTasks) {
+export function mountModels(app: Express, storage: WorkspaceStorage, tasks: ModelTasks) {
     app.post("/api/models/task", async (req, res) => {
         const input = taskSubmissionSchema.safeParse(req.body);
         if (!input.success) return void res.status(400).json({ error: { code: "MODEL_CONFIG_MISSING" } });

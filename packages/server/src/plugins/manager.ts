@@ -5,7 +5,7 @@ import { gunzipSync } from "node:zlib";
 import { unpackTar } from "modern-tar";
 import npa from "npm-package-arg";
 import { createPluginPackage, fetchPluginIndex, fetchPluginTarball, pluginArchiveFiles, pluginIdFromName, pluginMetaSchema, readPluginArchive, readPluginClientFiles, DEFAULT_PLUGIN_REGISTRY, PLUGIN_PACKAGE_MAX_BYTES, PluginError, pluginRegistrySchema, type InstalledPlugin, type PluginAdapter, type PluginInstall, type PluginPackageInfo, type PluginRegistryConfig } from "@infinite-canvas/shared/plugins";
-import type { FsStorage } from "../storage/fs-storage.js";
+import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 import { readDiskJson } from "../storage/records.js";
 import { logger } from "../utils/logger.js";
 
@@ -37,7 +37,7 @@ export class PluginManager implements PluginAdapter {
     private recoveryAllowed = new Set<string>();
     private controller = new AbortController();
     private recovered?: Promise<void>;
-    constructor(private storage: FsStorage, private skipThirdPartyPlugins = false) {}
+    constructor(private storage: WorkspaceStorage, private skipThirdPartyPlugins = false) {}
 
     private get root() { return path.join(this.storage.directory, "plugins"); }
 

@@ -9,7 +9,8 @@ import { pipeline } from "node:stream/promises";
 import { buffer } from "node:stream/consumers";
 import { archiveResourceSchema, decodeArchiveInstall } from "@infinite-canvas/shared/work-archive";
 import { chatSyncRecordSchema, projectDeletionSchema, StorageError, storageWriteSchema, workSyncRecordSchema } from "@infinite-canvas/shared/storage-data";
-import { publicStorageCollections, type FsStorage } from "../storage/fs-storage.js";
+import { publicStorageCollections } from "../storage/fs-storage.js";
+import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 
 const syncWriteSchema = z.object({ expected: z.string().regex(/^[a-f0-9]{64}$/).nullable(), next: pluginSyncSnapshotSchema, clientId: z.string() }).strict();
 const workSyncWriteSchema = syncWriteSchema.extend({ next: workSyncRecordSchema });
@@ -34,7 +35,7 @@ function assetCollection(collection: string) {
     return collection;
 }
 
-export function mountStorage(app: Express, storage: FsStorage) {
+export function mountStorage(app: Express, storage: WorkspaceStorage) {
     app.post("/api/archive/install", async (req, res) => {
         const clientId = req.headers["x-canvas-client-id"];
         if (typeof clientId !== "string") throw new StorageError("STORAGE_INVALID");
@@ -156,7 +157,7 @@ export function mountStorage(app: Express, storage: FsStorage) {
     });
 }
 
-export function watchStorage(socket: WebSocket, storage: FsStorage) {
+export function watchStorage(socket: WebSocket, storage: WorkspaceStorage) {
     socket.send(JSON.stringify({ type: "ready", data: {} }));
     const unsubscribe = storage.subscribe((event) => {
         if (publicStorageCollections.some((name) => name === event.collection) || event.collection.startsWith("plugin:") || event.collection.startsWith("plugin-files:")) socket.send(JSON.stringify({ type: "change", data: event }));

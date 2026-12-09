@@ -1,9 +1,9 @@
 import type { Express } from "express";
 import { storedWorkspaceConfigSchema, workspaceConfigMutationSchema, workspaceConfigSchema } from "@infinite-canvas/shared/workspace-config";
 import { storageWriteSchema, StorageError } from "@infinite-canvas/shared/storage-data";
-import type { FsStorage } from "../storage/fs-storage.js";
+import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 
-export function mountWorkspaceConfig(app: Express, storage: FsStorage) {
+export function mountWorkspaceConfig(app: Express, storage: WorkspaceStorage) {
     app.get("/api/workspace-config", async (req, res) => {
         const record = await storage.read("privateConfig", "workspace");
         if (!record || record.value === null) return void res.json(record);

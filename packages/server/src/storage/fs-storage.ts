@@ -20,6 +20,7 @@ import { applyAssetEdits, assetLibraryEditsSchema, type AssetLibraryEdits } from
 import { readDiskJson, writeDiskJson } from "./records.js";
 import { pluginSyncStorageKey, pluginSyncStoragePrefix, type PluginSyncDomainSnapshot } from "@infinite-canvas/shared/sync-data";
 import { applyWorkspaceConfigMutation, defaultWorkspaceConfig, storedWorkspaceConfigSchema, type WorkspaceConfigMutation } from "@infinite-canvas/shared/workspace-config";
+import type { WorkspaceStorage } from "./workspace-storage.js";
 
 const directories: Record<string, string> = {
     projects: "projects", works: "works", library: "library", scripts: "scripts", state: "state", preferences: "preferences",
@@ -61,7 +62,7 @@ async function readRows(directory: string) {
     return Promise.all(names.map(async (name) => ({ base: path.join(directory, name.slice(0, -5)), row: JSON.parse(await readFile(path.join(directory, name), "utf8")) as StorageRecord })));
 }
 
-export class FsStorage {
+export class FsStorage implements WorkspaceStorage {
     private queue: Promise<unknown> = Promise.resolve();
     private listeners = new Set<(event: StorageChange) => void>();
     private closing = false;
