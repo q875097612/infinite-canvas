@@ -13,6 +13,7 @@ import { requestSignal } from "./request-signal.js";
 import { mountNetwork } from "./network.js";
 import { mountWorkspaceConfig } from "./workspace-config.js";
 import { mountPricing } from "./pricing.js";
+import { mountAdminUsers } from "./admin-users.js";
 import type { DatabaseSync } from "node:sqlite";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 
@@ -31,6 +32,9 @@ type AuthedRequest = Request & { user?: StoredUser; context?: UserContext };
 export type UserContext = { storage: WorkspaceStorage; plugins: PluginManager; tasks: ModelTasks };
 export type ContextResolver = (userId: string) => Promise<UserContext>;
 
+/** 管理端需要的积分操作；CreditService 结构上满足。 */
+export type CreditAccess = { available(): number; grant(amount: number, reason: string, refId?: string | null, idempotencyKey?: string | null): number };
+
 const AUTH_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 /** 需要登录的路径：除登录/注册/品牌接口以外的全部 API 与画布/MCP 通道。 */
@@ -48,7 +52,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     /** 新注册账号的积分赠送（默认 10，可配置）。 */
     onUserRegistered?: (user: StoredUser) => void;
     /** 读取用户可用积分，随登录态一起返回给前端。 */
-    creditsFor?: (userId: string) => { available: () => number } | undefined;
+    creditsFor?: (userId: string) => CreditAccess | undefined;
     /** 积分定价库；只有多用户模式才有。 */
     database?: DatabaseSync;
     /** 系统渠道：所有人可用，按定价扣积分。 */
@@ -135,6 +139,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
             res.json({ ok: true, user: userView(current) });
         });
         if (options?.database) mountPricing(app, options.database, (req) => (req as AuthedRequest).user);
+        if (options?.creditsFor) mountAdminUsers(app, { users: users!, creditsFor: options.creditsFor, actorOf: (req) => (req as AuthedRequest).user });
     }
     // 只为需要业务数据的请求解析上下文，静态资源和登录接口不建实例。
     app.use((req, _res, next) => {

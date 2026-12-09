@@ -85,9 +85,9 @@ export function createCreditService(db: DatabaseSync, userId: string) {
         available,
         unitPrice,
 
-        /** 赠予积分（注册奖励、管理员充值、订单回执都走这里）。 */
+        /** 调整积分（注册奖励、管理员充值/扣回、订单回执都走这里；负数表示扣回）。 */
         grant(amount: number, reason: string, refId: string | null = null, idempotencyKey: string | null = null): number {
-            if (amount <= 0) return balance();
+            if (amount === 0) return balance();
             return transaction(() => applyDelta(amount, reason, refId, idempotencyKey));
         },
 
