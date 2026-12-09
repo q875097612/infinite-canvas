@@ -2,13 +2,30 @@
  * 登录态客户端。会话由服务端签发 HttpOnly cookie，这里只负责读写状态。
  */
 
-export type SessionUser = { id: string; username: string; role: "user" | "admin" };
+export type SessionUser = {
+    id: string;
+    username: string;
+    role: "user" | "admin";
+    /** 可用积分；服务端未启用积分时为 null。 */
+    credits?: number | null;
+};
 
 export type MeResult = { status: "signed-in"; user: SessionUser } | { status: "signed-out" } | { status: "no-auth" } | { status: "unavailable" };
 
 export type AuthConfig = { registerEnabled: boolean };
 
 type AuthorizeResult = { ok: true; user: SessionUser } | { ok: false; message: string; code?: string };
+
+/** 结构对不上说明前后端版本不匹配，宁可当成未登录也别带着半个身份进应用。 */
+function parseUser(value: Partial<SessionUser> | undefined): SessionUser | null {
+    if (typeof value?.id !== "string" || !value.id || typeof value.username !== "string" || !value.username) return null;
+    return {
+        id: value.id,
+        username: value.username,
+        role: value.role === "admin" ? "admin" : "user",
+        credits: typeof value.credits === "number" ? value.credits : null,
+    };
+}
 
 export async function fetchMe(): Promise<MeResult> {
     try {
@@ -18,11 +35,8 @@ export async function fetchMe(): Promise<MeResult> {
         if (response.status === 404) return { status: "no-auth" };
         if (!response.ok) return { status: "unavailable" };
         const data = (await response.json()) as { user?: Partial<SessionUser> };
-        const id = data.user?.id;
-        const username = data.user?.username;
-        // 结构对不上说明前后端版本不匹配，宁可当成未登录也别带着半个身份进应用。
-        if (typeof id !== "string" || !id || typeof username !== "string" || !username) return { status: "signed-out" };
-        return { status: "signed-in", user: { id, username, role: data.user?.role === "admin" ? "admin" : "user" } };
+        const user = parseUser(data.user);
+        return user ? { status: "signed-in", user } : { status: "signed-out" };
     } catch {
         return { status: "unavailable" };
     }
@@ -50,12 +64,8 @@ async function authorize(path: "/api/auth/login" | "/api/auth/register", credent
         });
         const data = (await response.json().catch(() => null)) as { ok?: unknown; user?: Partial<SessionUser>; error?: { code?: unknown; message?: unknown } } | null;
         if (response.ok && data?.ok !== false) {
-            const id = data?.user?.id;
-            const username = data?.user?.username;
-            if (typeof id === "string" && id && typeof username === "string" && username) {
-                return { ok: true, user: { id, username, role: data.user?.role === "admin" ? "admin" : "user" } };
-            }
-            return { ok: false, message: "服务返回的数据异常，请稍后重试。" };
+            const user = parseUser(data?.user);
+            return user ? { ok: true, user } : { ok: false, message: "服务返回的数据异常，请稍后重试。" };
         }
         if (response.status === 404) return { ok: false, message: "当前服务未启用账号登录，请检查部署配置。" };
         const code = typeof data?.error?.code === "string" ? data.error.code : undefined;

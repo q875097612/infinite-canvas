@@ -10,6 +10,7 @@ import type { WorkspaceStorage } from "./storage/workspace-storage.js";
 import { CanvasSession } from "./canvas/session.js";
 import { createCanvasHttpApp, mountEventSockets, type UserContext } from "./server/http.js";
 import { createUserRepository } from "./server/users.js";
+import { createCreditService, type CreditService } from "./credits/credits.js";
 import type { AuthOptions } from "./server/auth.js";
 import { createStaticWeb } from "./server/web.js";
 import type { ServerConfig } from "./config.js";
@@ -30,6 +31,17 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     // 多用户下每个用户一份 storage/plugins/tasks；单工作区固定一份。
     const storages = new Map<string, WorkspaceStorage>();
     const contexts = new Map<string, Promise<UserContext>>();
+    // 注册赠送积分：默认 10，可用 SIGNUP_CREDITS 调整。
+    const signupCredits = Number(process.env.SIGNUP_CREDITS ?? 10);
+    const credits = new Map<string, CreditService>();
+    const creditsOf = (userId: string): CreditService | undefined => {
+        if (!db) return undefined;
+        const cached = credits.get(userId);
+        if (cached) return cached;
+        const created = createCreditService(db, userId);
+        credits.set(userId, created);
+        return created;
+    };
     const ownerId = process.env.CANVAS_OWNER_ID ?? "default";
     let shared: { storage: WorkspaceStorage; plugins: PluginManager; tasks: ModelTasks } | undefined;
 
@@ -50,7 +62,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         const pending = (async () => {
             const storage = storageOf(userId);
             const plugins = new PluginManager(storage, options.skipThirdPartyPlugins);
-            const tasks = new ModelTasks(storage);
+            const tasks = new ModelTasks(storage, creditsOf(userId)?.billing());
             await tasks.ready;
             return { storage, plugins, tasks };
         })();
@@ -122,6 +134,11 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             contextFor,
             sessionFor: multiUser ? sessionOf : undefined,
             users: multiUser ? users : undefined,
+            onUserRegistered: multiUser ? (user) => {
+                if (!Number.isFinite(signupCredits) || signupCredits <= 0) return;
+                creditsOf(user.id)?.grant(signupCredits, "signup_bonus", user.id, `signup:${user.id}`);
+            } : undefined,
+            creditsFor: multiUser ? (userId) => creditsOf(userId) : undefined,
             web: middleware,
             auth: options.auth,
         }));

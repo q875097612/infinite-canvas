@@ -82,8 +82,8 @@ export function createUserRepository(db: DatabaseSync) {
             try {
                 insert.run(id, input.username, input.passwordHash, input.role ?? "user", new Date().toISOString(), input.quotaBytes ?? null);
             } catch (error) {
-                // 唯一索引冲突（用户名大小写不敏感重复）
-                if ((error as { code?: string }).code === "ERR_SQLITE_ERROR") return null;
+                // 只有用户名唯一约束冲突算“重名”；其它 SQL 错误必须暴露，否则会被误报成用户名被占用。
+                if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message)) return null;
                 throw error;
             }
             return this.findById(id);

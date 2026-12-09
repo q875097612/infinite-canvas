@@ -82,15 +82,18 @@ create table if not exists model_pricing (
 );
 
 create table if not exists tasks (
-  id         text primary key,
-  owner_id   text not null references users(id) on delete cascade,
-  kind       text not null,
-  status     text not null,
-  quantity   integer not null default 1,
-  succeeded  integer not null default 0,
-  credits    integer not null,
-  created_at text not null,
-  updated_at text not null
+  id           text primary key,
+  owner_id     text not null references users(id) on delete cascade,
+  kind         text not null,
+  status       text not null,
+  quantity     integer not null default 1,
+  succeeded    integer not null default 0,
+  credits      integer not null default 0,
+  unit_credits integer not null default 0,
+  channel_id   text,
+  model        text,
+  created_at   text not null,
+  updated_at   text not null
 );
 create index if not exists tasks_owner_status on tasks(owner_id, status);
 
@@ -179,6 +182,12 @@ export class SqliteStorage implements WorkspaceStorage {
     /** 建表是幂等的，可以每次启动跑。 */
     static migrate(db: DatabaseSync) {
         db.exec(SCHEMA);
+        // 早期版本的 tasks 表没有计费列，这里补齐（SQLite 没有 add column if not exists）。
+        const columns = new Set((db.prepare("pragma table_info(tasks)").all() as { name: string }[]).map((row) => row.name));
+        const additions = [["credits", "integer not null default 0"], ["unit_credits", "integer not null default 0"], ["channel_id", "text"], ["model", "text"]] as const;
+        for (const [name, definition] of additions) {
+            if (!columns.has(name)) db.exec(`alter table tasks add column ${name} ${definition}`);
+        }
     }
 
     /** 打开（或创建）数据目录下的 app.db，并应用 schema。 */

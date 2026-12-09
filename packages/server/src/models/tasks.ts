@@ -6,9 +6,16 @@ import type { WorkspaceStorage } from "../storage/workspace-storage.js";
 import { logger } from "../utils/logger.js";
 import { toModelError } from "@infinite-canvas/model-runtime/execute";
 import { executeModel, type RemoteVideo } from "./execute.js";
+import { findChannelGroup } from "./channels.js";
+import type { TaskBilling } from "../credits/credits.js";
 
 type TaskRecord = { snapshot: ModelTask; fingerprint: string; remote?: RemoteVideo };
 type Worker = { controller: AbortController; started: Promise<void>; done: Promise<void> };
+
+/** 一次请求实际产出的数量：批量图片是数组，文本/视频算一次。 */
+function deliveredCount(result: unknown): number {
+    return Array.isArray(result) ? result.length : 1;
+}
 
 /** 页面展示用的错误码与模型服务说明。 */
 export function modelErrorInfo(error: unknown): { code: ModelErrorCode; message?: string } {
@@ -26,7 +33,7 @@ export class ModelTasks {
     private observers = new Map<string, Set<() => void>>();
     readonly ready: Promise<void>;
 
-    constructor(private storage: WorkspaceStorage) {
+    constructor(private storage: WorkspaceStorage, private billing?: TaskBilling) {
         this.ready = this.restore();
     }
 
@@ -40,7 +47,11 @@ export class ModelTasks {
             }
             if (record.snapshot.status !== "running") continue;
             if (record.remote) this.launch(record);
-            else await this.storage.save("task", row.key, { ...record, snapshot: { ...record.snapshot, status: "interrupted", code: "MODEL_TASK_INTERRUPTED", updatedAt: Date.now(), revision: randomUUID() } }, "models");
+            else {
+                // 进程重启后这类任务已经无人接管，预占额度要退回，否则余额一直被占着。
+                this.billing?.release(record.snapshot.taskId);
+                await this.storage.save("task", row.key, { ...record, snapshot: { ...record.snapshot, status: "interrupted", code: "MODEL_TASK_INTERRUPTED", updatedAt: Date.now(), revision: randomUUID() } }, "models");
+            }
         }
     }
 
@@ -57,6 +68,13 @@ export class ModelTasks {
             if (existing?.value) {
                 if (existing.value.fingerprint !== fingerprint) throw new ModelExecutionError("MODEL_TASK_CONFLICT");
                 return existing.value.snapshot;
+            }
+            // 先占额度再跑：余额不足直接拒绝，避免并发提交一起通过检查。
+            if (this.billing) {
+                let channelId = "";
+                try { channelId = (await findChannelGroup(this.storage, request.call.groupId)).channel.id; } catch { /* 渠道不存在时交给执行阶段报 MODEL_CONFIG_MISSING */ }
+                const unit = this.billing.unitPrice(channelId, request.call.model);
+                if (!this.billing.reserve(taskId, unit, channelId, request.call.model)) throw new ModelExecutionError("MODEL_CREDIT_INSUFFICIENT");
             }
             const createdAt = Date.now();
             const snapshot: ModelTask = { taskId, action, status: "running", model: request.call.model, target, createdAt, updatedAt: createdAt, revision: randomUUID() };
@@ -106,6 +124,7 @@ export class ModelTasks {
                     } else {
                         if (typeof result === "object" && "pending" in result) throw new ModelExecutionError("MODEL_RESULT_MISSING");
                         await save({ status: "completed", result, upstream });
+                        this.billing?.settle(taskId, deliveredCount(result));
                         return;
                     }
                 }
@@ -115,6 +134,7 @@ export class ModelTasks {
                     const result = await executeModel(this.storage, { action: "video-query", call: remote.call }, signal, onText, { taskId, remote });
                     if (typeof result === "object" && "collection" in result) {
                         await save({ status: "completed", result });
+                        this.billing?.settle(taskId, deliveredCount(result));
                         return;
                     }
                     if (attempt < 119) await delay(2500, undefined, { signal });
@@ -125,10 +145,14 @@ export class ModelTasks {
                 if (signal.aborted) {
                     if (this.closing && record.remote) return;
                     await save(this.closing ? { status: "interrupted", code: "MODEL_TASK_INTERRUPTED" } : { status: "cancelled", code: "MODEL_TASK_CANCELLED" });
+                    if (!this.closing) this.billing?.release(taskId);
                 } else {
                     const { code, message } = modelErrorInfo(error);
                     const pauseCode = code === "MODEL_VIDEO_CONNECTION_CHANGED" || code === "MODEL_LOCAL_VIDEO_CONNECTION_UNVERIFIED" ? code : "MODEL_TASK_PAUSED";
-                    await save(record.remote && code !== "MODEL_TASK_FAILED" ? { status: "paused", code: pauseCode, message: undefined } : { status: "failed", code, message, ...(request && { upstream }) });
+                    const paused = Boolean(record.remote && code !== "MODEL_TASK_FAILED");
+                    await save(paused ? { status: "paused", code: pauseCode, message: undefined } : { status: "failed", code, message, ...(request && { upstream }) });
+                    // 暂停（视频结果还要继续查）保留预占；真正失败才退额度。
+                    if (!paused) this.billing?.release(taskId);
                 }
             }
         };

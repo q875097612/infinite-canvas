@@ -5,14 +5,14 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 
-import { signOut } from "../../services/auth/client";
+import { fetchMe, signOut } from "../../services/auth/client";
 import { useAuthStore } from "../../stores/use-auth-store";
 
 /** 与顶栏其它图标按钮保持一致。 */
 const actionButtonClassName = "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-stone-600 transition-colors hover:bg-black/5 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-40 dark:text-stone-300 dark:hover:bg-white/10 dark:hover:text-white [&_svg]:size-4";
 
 /**
- * 账号入口：显示当前用户与退出登录。
+ * 账号入口：显示当前用户与可用积分，可退出登录。
  * 本地 CLI 用法没有登录态（没有 users 表），此时整块不渲染。
  */
 export function AccountMenu({ className, style }: { className?: string; style?: React.CSSProperties }) {
@@ -21,6 +21,14 @@ export function AccountMenu({ className, style }: { className?: string; style?: 
     if (!user) return null;
 
     const initial = user.username.slice(0, 1).toUpperCase();
+    const credits = typeof user.credits === "number" ? user.credits : null;
+
+    // 打开菜单时刷新一次：积分在别处生成后就会变，登录时拿到的那份会过时。
+    const refresh = async () => {
+        const session = await fetchMe();
+        if (session.status === "signed-in") useAuthStore.getState().setUser(session.user);
+    };
+
     const leave = async () => {
         if (pending) return;
         setPending(true);
@@ -30,7 +38,7 @@ export function AccountMenu({ className, style }: { className?: string; style?: 
     };
 
     return (
-        <Popover>
+        <Popover onOpenChange={(open) => { if (open) void refresh(); }}>
             <PopoverTrigger asChild>
                 <button type="button" className={cn(actionButtonClassName, className)} style={style} aria-label={`账号 ${user.username}`} title={user.username}>
                     <UserRound aria-hidden />
@@ -44,6 +52,12 @@ export function AccountMenu({ className, style }: { className?: string; style?: 
                         <p className="text-[11px] leading-4 text-stone-500 dark:text-stone-400">{user.role === "admin" ? "管理员" : "普通成员"}</p>
                     </div>
                 </div>
+                {credits !== null ? (
+                    <div className="mt-2 flex items-center justify-between rounded-lg bg-stone-100 px-2.5 py-1.5 text-xs dark:bg-stone-800">
+                        <span className="text-stone-500 dark:text-stone-400">可用积分</span>
+                        <span className={cn("font-medium tabular-nums", credits <= 0 && "text-red-600 dark:text-red-400")}>{credits}</span>
+                    </div>
+                ) : null}
                 <Button type="button" variant="outline" size="sm" className="mt-3 w-full" disabled={pending} onClick={() => void leave()}>
                     <LogOut aria-hidden className="size-4" />
                     {pending ? "正在退出…" : "退出登录"}

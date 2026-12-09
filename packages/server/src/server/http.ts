@@ -42,6 +42,10 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     /** 多用户模式：每个用户一条画布会话，避免 Agent 请求串到别人的画布。 */
     sessionFor?: (userId: string) => CanvasSession;
     users?: UserRepository;
+    /** 新注册账号的积分赠送（默认 10，可配置）。 */
+    onUserRegistered?: (user: StoredUser) => void;
+    /** 读取用户可用积分，随登录态一起返回给前端。 */
+    creditsFor?: (userId: string) => { available: () => number } | undefined;
     web?: RequestHandler;
     auth?: AuthOptions;
 }) {
@@ -83,9 +87,11 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     });
     if (multiUser) {
         const ttl = auth!.ttlSeconds ?? AUTH_TTL_SECONDS;
+        // 登录/注册/me 统一返回同一份用户视图，前端只需要认这一个结构。
+        const userView = (user: StoredUser) => ({ id: user.id, username: user.username, role: user.role, credits: options?.creditsFor?.(user.id)?.available() ?? null });
         const signIn = (res: Response, user: StoredUser) => {
             res.setHeader("Set-Cookie", sessionCookie(createSessionToken(auth!.secret, user.id, user.tokenVersion, ttl), ttl, auth!.secure === true));
-            res.json({ ok: true, user: { id: user.id, username: user.username, role: user.role } });
+            res.json({ ok: true, user: userView(user) });
         };
         const registerEnabled = process.env.REGISTER_ENABLED === "1";
         app.get("/api/auth/config", (_req: Request, res: Response) => {
@@ -109,6 +115,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
             if (password.length < 8) return void res.status(400).json({ ok: false, error: { code: "WEAK_PASSWORD", message: "密码至少 8 位。" } });
             const user = users!.create({ username, passwordHash: await hashPasswordAsync(password) });
             if (!user) return void res.status(409).json({ ok: false, error: { code: "USERNAME_TAKEN", message: "该用户名已被占用。" } });
+            options?.onUserRegistered?.(user);
             signIn(res, user);
         });
         app.post("/api/auth/logout", (_req: Request, res: Response) => {
@@ -118,7 +125,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         app.get("/api/auth/me", (req: Request, res: Response) => {
             const current = (req as AuthedRequest).user;
             if (!current) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
-            res.json({ ok: true, user: { id: current.id, username: current.username, role: current.role } });
+            res.json({ ok: true, user: userView(current) });
         });
     }
     // 只为需要业务数据的请求解析上下文，静态资源和登录接口不建实例。
