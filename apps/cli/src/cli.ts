@@ -10,13 +10,14 @@ import { startMcpServer } from "@infinite-canvas/server/server/mcp";
 import { DEFAULT_PORT, saveConfig } from "@infinite-canvas/server/config";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { authFromEnv, authFromFile, hashPassword } from "@infinite-canvas/server/server/auth";
+import { migrateFsToSqlite } from "@infinite-canvas/server/storage/migrate";
 
 export async function runCli(web: LocalWeb, entryUrl: string) {
     const desktop = process.env.INFINITE_CANVAS_DESKTOP_HOST === "1" && typeof process.send === "function";
     try {
         const { values, positionals } = parseArgs({
             allowPositionals: true,
-            options: { registry: { type: "string" }, "data-dir": { type: "string", default: path.join(homedir(), ".infinite-canvas", "workspace") }, port: { type: "string", default: String(DEFAULT_PORT) }, host: { type: "string", default: "127.0.0.1" }, open: { type: "boolean" }, "skip-plugins": { type: "boolean" }, help: { type: "boolean", short: "h" }, debug: { type: "boolean" } },
+            options: { registry: { type: "string" }, "data-dir": { type: "string", default: path.join(homedir(), ".infinite-canvas", "workspace") }, port: { type: "string", default: String(DEFAULT_PORT) }, host: { type: "string", default: "127.0.0.1" }, "owner-id": { type: "string", default: "default" }, overwrite: { type: "boolean" }, open: { type: "boolean" }, "skip-plugins": { type: "boolean" }, help: { type: "boolean", short: "h" }, debug: { type: "boolean" } },
         });
         if (values.help) {
             console.log("用法：infinite-canvas serve [--data-dir <目录>] [--port <端口>] [--open] [--skip-plugins]\n      infinite-canvas mcp\n      infinite-canvas plugin add|update|remove|enable|disable|list|registry\n\nserve 启动画布并把业务数据保存在目录中；mcp 连接已启动的服务。\n--skip-plugins 本次跳过第三方插件启动，保留数据和启用选择，可在插件设置中逐个重新启用。\n需要 Node.js 22 或更高版本。按 Ctrl+C 停止服务。");
@@ -24,6 +25,9 @@ export async function runCli(web: LocalWeb, entryUrl: string) {
             const password = positionals[1];
             if (!password) throw new Error("MISSING_PASSWORD");
             console.log(hashPassword(password));
+        } else if (positionals[0] === "migrate-storage") {
+            const report = await migrateFsToSqlite({ dataDirectory: path.resolve(values["data-dir"]), ownerId: values["owner-id"], overwrite: values.overwrite });
+            console.log(JSON.stringify(report, null, 2));
         } else if (positionals[0] === "plugin") {
             await runPluginCommand(positionals.slice(1), path.resolve(values["data-dir"]), values.registry);
         } else if (positionals.length === 1 && positionals[0] === "mcp") {
