@@ -13,19 +13,23 @@ import { initializeStorageInspection } from "../services/storage-inspection/runt
 import { createHttpStorageInspection } from "../services/storage-inspection/http";
 
 export async function startLocal() {
+    // 健康门：storage 初始化只构造本地对象，但下面的配置加载都走它，所以先确认工作区可用。
     const response = await fetch("/api/storage/projects");
     if (!response.ok) throw new Error("WORKSPACE_UNAVAILABLE");
     const storage = createHttpStorage();
     initializeStorage(storage);
     initializeStorageInspection(createHttpStorageInspection());
     initializeWorkspaceConfig(createHttpWorkspaceConfig());
-    await loadWorkspaceConfig();
     initializeNetwork(createLocalNetwork(location.origin));
     initializeChannels(createHttpChannels());
-    const { loadChannelConfig } = await import("../stores/use-config-store");
-    await loadChannelConfig();
-    const { createHttpModels } = await import("../services/api/models/http");
+    // 两个配置各自读写独立的远端文件，互不依赖；并行发出可少等一个往返
+    // （经 Cloudflare 隧道时一次往返约 250ms）。
+    const [{ loadChannelConfig }, { createHttpModels }, { createHttpPlugins }] = await Promise.all([
+        import("../stores/use-config-store"),
+        import("../services/api/models/http"),
+        import("../services/plugins/http"),
+    ]);
+    await Promise.all([loadWorkspaceConfig(), loadChannelConfig()]);
     initializeModels(createHttpModels());
-    const { createHttpPlugins } = await import("../services/plugins/http");
     initializePlugins(createHttpPlugins());
 }

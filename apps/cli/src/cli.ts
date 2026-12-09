@@ -9,16 +9,21 @@ import { startLocalServer, type LocalWeb } from "@infinite-canvas/server";
 import { startMcpServer } from "@infinite-canvas/server/server/mcp";
 import { DEFAULT_PORT, saveConfig } from "@infinite-canvas/server/config";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
+import { authFromEnv, authFromFile, hashPassword } from "@infinite-canvas/server/server/auth";
 
 export async function runCli(web: LocalWeb, entryUrl: string) {
     const desktop = process.env.INFINITE_CANVAS_DESKTOP_HOST === "1" && typeof process.send === "function";
     try {
         const { values, positionals } = parseArgs({
             allowPositionals: true,
-            options: { registry: { type: "string" }, "data-dir": { type: "string", default: path.join(homedir(), ".infinite-canvas", "workspace") }, port: { type: "string", default: String(DEFAULT_PORT) }, open: { type: "boolean" }, "skip-plugins": { type: "boolean" }, help: { type: "boolean", short: "h" }, debug: { type: "boolean" } },
+            options: { registry: { type: "string" }, "data-dir": { type: "string", default: path.join(homedir(), ".infinite-canvas", "workspace") }, port: { type: "string", default: String(DEFAULT_PORT) }, host: { type: "string", default: "127.0.0.1" }, open: { type: "boolean" }, "skip-plugins": { type: "boolean" }, help: { type: "boolean", short: "h" }, debug: { type: "boolean" } },
         });
         if (values.help) {
             console.log("用法：infinite-canvas serve [--data-dir <目录>] [--port <端口>] [--open] [--skip-plugins]\n      infinite-canvas mcp\n      infinite-canvas plugin add|update|remove|enable|disable|list|registry\n\nserve 启动画布并把业务数据保存在目录中；mcp 连接已启动的服务。\n--skip-plugins 本次跳过第三方插件启动，保留数据和启用选择，可在插件设置中逐个重新启用。\n需要 Node.js 22 或更高版本。按 Ctrl+C 停止服务。");
+        } else if (positionals[0] === "hash") {
+            const password = positionals[1];
+            if (!password) throw new Error("MISSING_PASSWORD");
+            console.log(hashPassword(password));
         } else if (positionals[0] === "plugin") {
             await runPluginCommand(positionals.slice(1), path.resolve(values["data-dir"]), values.registry);
         } else if (positionals.length === 1 && positionals[0] === "mcp") {
@@ -30,7 +35,7 @@ export async function runCli(web: LocalWeb, entryUrl: string) {
             const dataDirectory = path.resolve(values["data-dir"]);
             const mcp = development ? { command: process.execPath, args: ["--import", import.meta.resolve("tsx"), fileURLToPath(entryUrl), "mcp"] } : { command: process.execPath, args: [fileURLToPath(entryUrl), "mcp"] };
             const urlFile = path.join(dataDirectory, ".canvas.url");
-            const service = await startLocalServer({ dataDirectory, web, port, skipThirdPartyPlugins: values["skip-plugins"], mcp: development ? mcp : undefined }).catch(async (error) => {
+            const service = await startLocalServer({ dataDirectory, web, port, host: values.host, auth: authFromEnv() ?? authFromFile(path.join(dataDirectory, "auth.json")), skipThirdPartyPlugins: values["skip-plugins"], mcp: development ? mcp : undefined }).catch(async (error) => {
                 // 同一目录已有服务在运行时直接复用它，不再启动第二个进程。
                 if (desktop || !(error instanceof StorageError && error.code === "WORKSPACE_LOCKED")) throw error;
                 const url = await readFile(urlFile, "utf8").catch(() => "");

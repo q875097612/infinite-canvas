@@ -1,11 +1,80 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import "@infinite-canvas/workbench/styles/app.css";
+
+import LoginPage from "@infinite-canvas/workbench/pages/login";
+import { fetchMe } from "@infinite-canvas/workbench/services/auth/client";
 import { startLocal } from "@infinite-canvas/workbench/startup/local";
 
-void startLocal().then(() => import("./bootstrap")).catch((error) => {
-    console.error("[workbench] startup failed", error);
-    const root = document.getElementById("root")!;
-    root.textContent = "暂时无法打开工作台。请确认本地程序仍在运行，并从启动命令显示的地址重新打开。";
-    const button = document.createElement("button");
-    button.textContent = "重试";
-    button.onclick = () => location.reload();
-    root.append(button);
-});
+const root = document.getElementById("root")!;
+// 登录页与主应用共用同一个 root：登录成功后只替换组件树，不再整页刷新，
+// 省掉一次 HTML 回源和整个 JS 包重新加载（经 Cloudflare 隧道时这一步要 1-2 秒）。
+const reactRoot = createRoot(root);
+
+function Frame({ children }: { children: React.ReactNode }) {
+    return <React.StrictMode>{children}</React.StrictMode>;
+}
+
+function showFailure(message: string) {
+    reactRoot.render(
+        <Frame>
+            <div className="flex h-screen items-center justify-center bg-background px-6 text-center text-foreground">
+                <div className="max-w-md space-y-4">
+                    <p className="text-sm leading-6 text-stone-500 dark:text-stone-400">{message}</p>
+                    <button
+                        type="button"
+                        className="inline-flex h-9 items-center rounded-lg bg-stone-950 px-4 text-sm font-medium text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-stone-950 dark:hover:bg-stone-200"
+                        onClick={() => location.reload()}
+                    >
+                        重试
+                    </button>
+                </div>
+            </div>
+        </Frame>,
+    );
+}
+
+function showEntering() {
+    reactRoot.render(
+        <Frame>
+            <div className="flex h-screen items-center justify-center bg-background text-foreground">
+                <span className="inline-flex items-center gap-2 text-sm text-stone-500 dark:text-stone-400">
+                    <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-stone-300 border-t-transparent" />
+                    正在进入…
+                </span>
+            </div>
+        </Frame>,
+    );
+}
+
+async function enterApp() {
+    showEntering();
+    try {
+        await startLocal();
+        const { mountApp } = await import("./bootstrap");
+        mountApp(reactRoot);
+    } catch (error) {
+        console.error("[workbench] startup failed", error);
+        const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        showFailure(`暂时无法打开工作台（${detail}）。请确认服务仍在运行，或稍后重试。`);
+    }
+}
+
+async function boot() {
+    const session = await fetchMe();
+    if (session.status === "signed-out") {
+        reactRoot.render(
+            <Frame>
+                <LoginPage onSignedIn={() => void enterApp()} />
+            </Frame>,
+        );
+        return;
+    }
+    if (session.status === "unavailable") {
+        showFailure("暂时无法连接到工作台服务，请确认服务仍在运行。");
+        return;
+    }
+    await enterApp();
+}
+
+void boot();

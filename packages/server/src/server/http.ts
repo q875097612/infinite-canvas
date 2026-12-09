@@ -3,7 +3,7 @@ import type { PluginManager } from "../plugins/manager.js";
 import { mountPlugins } from "./plugins.js";
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import type { Server } from "node:http";
-import { WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import type { FsStorage } from "../storage/fs-storage.js";
 import { mountStorage, watchStorage } from "./storage.js";
@@ -17,15 +17,32 @@ import { AGENT_PROTOCOL_VERSION, CanvasSession } from "../canvas/session.js";
 import { type ServerConfig } from "../config.js";
 import { logger } from "../utils/logger.js";
 import { createCanvasMcpServer } from "./mcp.js";
+import { AUTH_COOKIE, clearSessionCookie, createSessionToken, readCookie, sessionCookie, verifyPassword, verifySessionToken, type AuthOptions } from "./auth.js";
 import { canvasToolError } from "@infinite-canvas/shared/canvas/tools/errors";
 
-export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession, options?: { storage: FsStorage; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager }) {
+const AUTH_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+/** 认证模式下需要登录才能访问的路径；其余是登录页要用的静态资源。 */
+function requireLogin(path: string): boolean {
+    return path === "/mcp" || path.startsWith("/api/") || path.startsWith("/canvas/");
+}
+
+export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession, options?: { storage: FsStorage; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager; auth?: AuthOptions }) {
     const app = express();
     app.disable("x-powered-by");
+    const auth = options?.auth;
     app.use((req, res, next) => {
-        if (!["127.0.0.1", "localhost", "[::1]"].includes(req.hostname)) return void res.sendStatus(403);
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("X-Content-Type-Options", "nosniff");
+        if (auth) {
+            // 认证模式（公网部署）：不再依赖回环地址与同源判断，改为会话校验。
+            if (req.method === "OPTIONS") return void res.sendStatus(204);
+            if (req.path.startsWith("/api/auth/")) return next();
+            const signedIn = verifySessionToken(readCookie(req.headers.cookie, AUTH_COOKIE), auth.secret);
+            if (!signedIn && requireLogin(req.path)) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
+            return next();
+        }
+        if (!["127.0.0.1", "localhost", "[::1]"].includes(req.hostname)) return void res.sendStatus(403);
         const origin = req.headers.origin;
         const sameOrigin = !origin || origin === `http://${req.headers.host}`;
         const storageRequest = /^\/api\/(?:archive|storage|storage-inspection|assets|models|channels|network|workspace-config|plugins)(?:\/|$)/i.test(req.path);
@@ -40,6 +57,24 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         if (protectedRoute && !sameOrigin) return void res.sendStatus(403);
         next();
     });
+    if (auth) {
+        app.post("/api/auth/login", express.json({ limit: "8kb" }), (req: Request, res: Response) => {
+            const password = typeof req.body?.password === "string" ? req.body.password : "";
+            if (!password || !verifyPassword(password, auth.passwordHash)) return void res.status(401).json({ ok: false, error: { code: "INVALID_CREDENTIALS", message: "密码不正确。" } });
+            const ttl = auth.ttlSeconds ?? AUTH_TTL_SECONDS;
+            res.setHeader("Set-Cookie", sessionCookie(createSessionToken(auth.secret, ttl), ttl, auth.secure === true));
+            res.json({ ok: true, user: { name: auth.user ?? "admin" } });
+        });
+        app.post("/api/auth/logout", (_req: Request, res: Response) => {
+            res.setHeader("Set-Cookie", clearSessionCookie());
+            res.json({ ok: true });
+        });
+        app.get("/api/auth/me", (req: Request, res: Response) => {
+            const signedIn = verifySessionToken(readCookie(req.headers.cookie, AUTH_COOKIE), auth.secret);
+            if (!signedIn) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
+            res.json({ ok: true, user: { name: auth.user ?? "admin" } });
+        });
+    }
     if (options) mountStorage(app, options.storage);
     if (options) mountNetwork(app);
     app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
@@ -96,14 +131,23 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
 }
 
 // 推送改用 WebSocket：浏览器对同一地址最多 6 个普通连接，长连接会让多开的页面卡住，WebSocket 不占这部分名额。
-export function mountEventSockets(http: Server, session: CanvasSession, storage: FsStorage) {
+export function mountEventSockets(http: Server, session: CanvasSession, storage: FsStorage, auth?: AuthOptions) {
     const sockets = new WebSocketServer({ noServer: true });
     http.on("upgrade", (req, socket, head) => {
         const url = new URL(req.url!, "http://127.0.0.1");
         if (url.pathname !== "/events" && url.pathname !== "/api/storage/events") return;
-        // WebSocket 不受浏览器跨域限制，必须只接受本机地址和同源页面。
-        if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(`http://${req.headers.host}`).hostname) || req.headers.origin !== `http://${req.headers.host}`) return void socket.destroy();
+        // WebSocket 不受浏览器跨域限制，必须校验来源：认证模式校验会话，本地模式只接受本机同源页面。
+        if (auth) {
+            if (!verifySessionToken(readCookie(req.headers.cookie, AUTH_COOKIE), auth.secret)) return void socket.destroy();
+        } else if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(`http://${req.headers.host}`).hostname) || req.headers.origin !== `http://${req.headers.host}`) return void socket.destroy();
         sockets.handleUpgrade(req, socket, head, (client) => {
+            // 反向代理和隧道会掐断空闲连接（nginx 600s、Cloudflare 约 100s、家用 NAT 更短），
+            // 每 25 秒发一次协议层 ping，让通道始终有数据流动，避免前端误判"存储不可用"。
+            const keepalive = setInterval(() => {
+                if (client.readyState === WebSocket.OPEN) client.ping();
+            }, 25000);
+            client.on("close", () => clearInterval(keepalive));
+            client.on("error", () => clearInterval(keepalive));
             if (url.pathname === "/api/storage/events") return watchStorage(client, storage);
             const clientId = url.searchParams.get("clientId");
             if (!clientId) return void client.close(1008);
