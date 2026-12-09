@@ -22,11 +22,11 @@ async function logModelFailure(storage: WorkspaceStorage, line: string) {
     catch { /* 诊断日志失败不影响请求 */ }
 }
 
-export function mountModels(app: Express, storage: WorkspaceStorage, tasks: ModelTasks) {
+export function mountModels(app: Express, storageOf: (req: any) => WorkspaceStorage, tasksOf: (req: any) => ModelTasks) {
     app.post("/api/models/task", async (req, res) => {
         const input = taskSubmissionSchema.safeParse(req.body);
         if (!input.success) return void res.status(400).json({ error: { code: "MODEL_CONFIG_MISSING" } });
-        try { res.status(202).json(await tasks.submit(input.data.taskId, input.data.request, input.data.target)); }
+        try { res.status(202).json(await tasksOf(req).submit(input.data.taskId, input.data.request, input.data.target)); }
         catch (error) {
             const info = modelErrorInfo(error);
             res.status(info.code === "MODEL_TASK_CONFLICT" ? 409 : 400).json({ error: info });
@@ -38,7 +38,7 @@ export function mountModels(app: Express, storage: WorkspaceStorage, tasks: Mode
         const controller = new AbortController();
         const signal = AbortSignal.any([requestSignal(res), controller.signal]);
         try {
-            res.json(await Promise.race(input.data.map(({ taskId, revision }) => tasks.read(taskId, revision, signal))));
+            res.json(await Promise.race(input.data.map(({ taskId, revision }) => tasksOf(req).read(taskId, revision, signal))));
         } catch (error) {
             if (!signal.aborted) res.status(503).json({ error: modelErrorInfo(error) });
         } finally {
@@ -47,7 +47,7 @@ export function mountModels(app: Express, storage: WorkspaceStorage, tasks: Mode
     });
     app.get("/api/models/task/:taskId", async (req, res) => {
         const signal = requestSignal(res);
-        try { res.json(await tasks.read(req.params.taskId, typeof req.query.after === "string" ? req.query.after : undefined, signal)); }
+        try { res.json(await tasksOf(req).read(req.params.taskId, typeof req.query.after === "string" ? req.query.after : undefined, signal)); }
         catch (error) {
             if (signal.aborted) return;
             const info = modelErrorInfo(error);
@@ -55,28 +55,28 @@ export function mountModels(app: Express, storage: WorkspaceStorage, tasks: Mode
         }
     });
     app.post("/api/models/task/:taskId/resume", async (req, res) => {
-        try { await tasks.resume(req.params.taskId); res.sendStatus(204); }
+        try { await tasksOf(req).resume(req.params.taskId); res.sendStatus(204); }
         catch (error) { res.status(400).json({ error: modelErrorInfo(error) }); }
     });
     app.post("/api/models/task/:taskId/cancel", async (req, res) => {
-        await tasks.cancel(req.params.taskId);
+        await tasksOf(req).cancel(req.params.taskId);
         res.sendStatus(204);
     });
     app.get("/api/channels", async (req, res) => {
-        const saved = await storage.read<ModelChannel[]>("privateChannels", "channels");
+        const saved = await storageOf(req).read<ModelChannel[]>("privateChannels", "channels");
         res.json(saved?.value ? { channels: publicChannels(saved.value) } : null);
     });
     app.put("/api/channels", async (req, res) => {
         const input = z.object({ channels: channelsSchema, clientId: z.string() }).safeParse(req.body);
         if (!input.success) throw new StorageError("STORAGE_INVALID");
-        res.json(await saveChannels(storage, input.data.channels, input.data.clientId));
+        res.json(await saveChannels(storageOf(req), input.data.channels, input.data.clientId));
     });
     app.post("/api/channels/models", async (req, res) => {
         const input = z.object({ groupId: z.string(), format: z.enum(["openai", "gemini"]) }).safeParse(req.body);
         if (!input.success) return void res.sendStatus(400);
         const signal = requestSignal(res);
         try {
-            const { channel, group } = await findChannelGroup(storage, input.data.groupId);
+            const { channel, group } = await findChannelGroup(storageOf(req), input.data.groupId);
             res.json(await fetchChannelModels(channel.baseUrl, group.apiKey, input.data.format, (url) => url, signal));
         } catch (error) {
             if (signal.aborted) return;
@@ -95,7 +95,7 @@ export function mountModels(app: Express, storage: WorkspaceStorage, tasks: Mode
         const upstream: ModelCallUpstream[] = [];
         const sendUpstream = () => { if (upstream.length) send({ type: "upstream", upstream }); };
         try {
-            const result = await executeModel(storage, input.data, signal, (text) => send({ type: "text", text }), { onUpstream: (entry) => upstream.push(entry) });
+            const result = await executeModel(storageOf(req), input.data, signal, (text) => send({ type: "text", text }), { onUpstream: (entry) => upstream.push(entry) });
             sendUpstream();
             send({ type: "result", result });
         } catch (error) {
@@ -103,7 +103,7 @@ export function mountModels(app: Express, storage: WorkspaceStorage, tasks: Mode
                 sendUpstream();
                 const detail = error instanceof Error ? error.message : String(error);
                 console.error("[models] execute failed", input.data.action, input.data.call.model, detail);
-                await logModelFailure(storage, `${input.data.action} ${input.data.call.model} ${detail}`);
+                await logModelFailure(storageOf(req), `${input.data.action} ${input.data.call.model} ${detail}`);
                 send({ type: "error", ...modelErrorInfo(error) });
             }
         } finally {
@@ -117,7 +117,7 @@ export function mountModels(app: Express, storage: WorkspaceStorage, tasks: Mode
         const { groupId, model, protocol, stream, body } = input.data;
         const failure = { error: { type: "api_error", code: "MODEL_FAILED", message: modelErrorMessages.MODEL_FAILED } };
         try {
-            const { channel, group } = await findChannelGroup(storage, groupId);
+            const { channel, group } = await findChannelGroup(storageOf(req), groupId);
             if (!group.apiKey || !group.models.some((item) => item.name === model && item.capability === "text")) throw new ModelExecutionError("MODEL_CONFIG_MISSING");
             const base = channel.baseUrl.replace(/\/+$/, "");
             const googleRoot = /\/v1(?:beta)?$/.test(base) ? base : `${base}/v1beta`;
@@ -152,7 +152,7 @@ export function mountModels(app: Express, storage: WorkspaceStorage, tasks: Mode
             if (signal.aborted) return;
             const detail = error instanceof Error ? `${error.message} ${String((error.cause as { code?: string } | undefined)?.code ?? "")}` : String(error);
             console.error("[models] agent failed", protocol, model, detail);
-            await logModelFailure(storage, `agent ${protocol} ${model} ${detail}`);
+            await logModelFailure(storageOf(req), `agent ${protocol} ${model} ${detail}`);
             modelErrorInfo(error);
             if (res.headersSent) {
                 const event = protocol === "anthropic" ? { type: "error", ...failure } : protocol === "gemini" ? { error: { code: 500, status: "INTERNAL", message: modelErrorMessages.MODEL_FAILED } } : { type: "error", ...failure };

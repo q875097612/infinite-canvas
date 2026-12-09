@@ -35,17 +35,17 @@ function assetCollection(collection: string) {
     return collection;
 }
 
-export function mountStorage(app: Express, storage: WorkspaceStorage) {
+export function mountStorage(app: Express, storageOf: (req: any) => WorkspaceStorage) {
     app.post("/api/archive/install", async (req, res) => {
         const clientId = req.headers["x-canvas-client-id"];
         if (typeof clientId !== "string") throw new StorageError("STORAGE_INVALID");
         const bytes = await buffer(req);
         const install = decodeArchiveInstall(bytes);
-        await storage.installArchive(install, clientId);
+        await storageOf(req).installArchive(install, clientId);
         res.json({ ok: true });
     });
     app.get("/api/storage-inspection", async (req, res) => {
-        res.json(await storage.inspectUsage());
+        res.json(await storageOf(req).inspectUsage());
     });
     app.get("/api/storage-inspection/references", async (req, res) => {
         const parsed = archiveResourceSchema.safeParse(req.query);
@@ -54,80 +54,80 @@ export function mountStorage(app: Express, storage: WorkspaceStorage) {
         const close = () => controller.abort();
         res.once("close", close);
         try {
-            const references = await storage.inspectReferences(parsed.data, controller.signal);
+            const references = await storageOf(req).inspectReferences(parsed.data, controller.signal);
             if (!controller.signal.aborted) res.json(references);
         } catch (error) {
             if (!controller.signal.aborted) throw error;
         } finally { res.off("close", close); }
     });
     app.get("/api/storage-inspection/images/:key/preview", async (req, res) => {
-        const preview = await storage.inspectImagePreview(req.params.key);
+        const preview = await storageOf(req).inspectImagePreview(req.params.key);
         res.setHeader("Cache-Control", "private, no-store");
         if (!preview) return void res.status(204).end();
         await sendAsset(res, preview);
     });
-    app.post("/api/storage-inspection/cleanup", async (_req, res) => {
-        res.json(await storage.cleanup());
+    app.post("/api/storage-inspection/cleanup", async (req, res) => {
+        res.json(await storageOf(req).cleanup());
     });
-    app.post("/api/storage-inspection/open-folder", (_req, res) => {
+    app.post("/api/storage-inspection/open-folder", (req, res) => {
         const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
-        spawn(command, [storage.directory], { detached: true, stdio: "ignore" }).unref();
+        spawn(command, [storageOf(req).directory], { detached: true, stdio: "ignore" }).unref();
         res.status(204).end();
     });
     app.get("/api/storage-inspection/:collection", async (req, res) => {
-        res.json(await storage.inspectEntries(req.params.collection));
+        res.json(await storageOf(req).inspectEntries(req.params.collection));
     });
     app.use("/api/storage/:collection", (req, res, next) => {
         if (!publicStorageCollections.some((name) => name === req.params.collection) && !req.params.collection.startsWith("plugin:") && !req.params.collection.startsWith("plugin-files:")) throw new StorageError("STORAGE_INVALID");
         next();
     });
     app.get("/api/storage/:collection", async (req, res) => {
-        res.json(await storage.list(req.params.collection));
+        res.json(await storageOf(req).list(req.params.collection));
     });
     app.get("/api/storage/:collection/:key", async (req, res) => {
-        res.json(await storage.read(req.params.collection, req.params.key));
+        res.json(await storageOf(req).read(req.params.collection, req.params.key));
     });
     app.patch("/api/storage/library/state", express.json({ limit: "30mb" }), async (req, res) => {
         const clientId = req.get("x-canvas-client-id");
         if (typeof clientId !== "string") throw new StorageError("STORAGE_INVALID");
-        await storage.editAssetLibrary(req.body, clientId);
+        await storageOf(req).editAssetLibrary(req.body, clientId);
         res.status(204).end();
     });
     app.post("/api/storage/works/:key", express.json({ limit: "30mb" }), async (req, res) => {
         const parsed = storageWriteSchema.safeParse(req.body);
         if (!parsed.success) throw new StorageError("STORAGE_INVALID");
-        res.json(await storage.createWork(req.params.key, parsed.data.value, parsed.data.clientId));
+        res.json(await storageOf(req).createWork(req.params.key, parsed.data.value, parsed.data.clientId));
     });
     app.post("/api/storage/works/:key/sync", express.json({ limit: "30mb" }), async (req, res) => {
         const parsed = workSyncWriteSchema.safeParse(req.body);
         if (!parsed.success) throw new StorageError("STORAGE_INVALID");
         const { expected, next, clientId } = parsed.data;
-        res.json(await storage.compareWorkSync(req.params.key, expected, next, clientId));
+        res.json(await storageOf(req).compareWorkSync(req.params.key, expected, next, clientId));
     });
     app.post("/api/storage/chats/:key/sync", express.json({ limit: "30mb" }), async (req, res) => {
         const parsed = chatSyncWriteSchema.safeParse(req.body);
         if (!parsed.success) throw new StorageError("STORAGE_INVALID");
         const { expected, next, clientId } = parsed.data;
-        res.json(Boolean(await storage.writeChat(req.params.key, next, clientId, expected)));
+        res.json(Boolean(await storageOf(req).writeChat(req.params.key, next, clientId, expected)));
     });
     app.post("/api/storage/chats/:key/delete", express.json({ limit: "30mb" }), async (req, res) => {
         const parsed = chatDeletionSchema.safeParse(req.body);
         if (!parsed.success || parsed.data.next.thread !== null) throw new StorageError("STORAGE_INVALID");
-        res.json(await storage.writeChat(req.params.key, parsed.data.next, parsed.data.clientId));
+        res.json(await storageOf(req).writeChat(req.params.key, parsed.data.next, parsed.data.clientId));
     });
     app.post("/api/storage/:collection/:domainId/sync", express.json({ limit: "30mb" }), async (req, res) => {
         const parsed = syncWriteSchema.safeParse(req.body);
         if (!req.params.collection.startsWith("plugin:") || !parsed.success) throw new StorageError("STORAGE_INVALID");
         const { expected, next, clientId } = parsed.data;
-        res.json(await storage.comparePluginSyncData(req.params.collection.slice("plugin:".length), req.params.domainId, expected, next, clientId));
+        res.json(await storageOf(req).comparePluginSyncData(req.params.collection.slice("plugin:".length), req.params.domainId, expected, next, clientId));
     });
     app.put("/api/storage/:collection/:key", express.json({ limit: "30mb" }), async (req, res) => {
         const parsed = storageWriteSchema.extend({ deletion: projectDeletionSchema.optional() }).safeParse(req.body);
         if (!parsed.success) throw new StorageError("STORAGE_INVALID");
         const { value, clientId, deletion } = parsed.data;
         if (deletion && (req.params.collection !== "projects" || value !== null)) throw new StorageError("STORAGE_INVALID");
-        const record = deletion ? await storage.deleteProject(req.params.key, deletion, clientId)
-            : await storage.save(req.params.collection, req.params.key, value, clientId);
+        const record = deletion ? await storageOf(req).deleteProject(req.params.key, deletion, clientId)
+            : await storageOf(req).save(req.params.collection, req.params.key, value, clientId);
         if (req.params.collection === "chats" && value !== null && req.get("prefer") === "return=minimal") {
             res.set("x-canvas-updated-at", (record.value as ArchiveThread).updatedAt).status(204).end();
         } else res.json(record);
@@ -135,10 +135,10 @@ export function mountStorage(app: Express, storage: WorkspaceStorage) {
     app.delete("/api/storage/:collection/:key", async (req, res) => {
         const clientId = req.get("x-canvas-client-id");
         if (typeof clientId !== "string") throw new StorageError("STORAGE_INVALID");
-        res.json(await storage.save(req.params.collection, req.params.key, null, clientId));
+        res.json(await storageOf(req).save(req.params.collection, req.params.key, null, clientId));
     });
     app.get("/api/assets/:collection/:key", async (req, res) => {
-        const asset = await storage.openAsset(assetCollection(req.params.collection), req.params.key);
+        const asset = await storageOf(req).openAsset(assetCollection(req.params.collection), req.params.key);
         if (!asset) return void res.sendStatus(404);
         await sendAsset(res, asset);
     });
@@ -146,13 +146,13 @@ export function mountStorage(app: Express, storage: WorkspaceStorage) {
         const clientId = req.headers["x-canvas-client-id"];
         if (typeof clientId !== "string") throw new StorageError("STORAGE_INVALID");
         const mime = req.headers["content-type"] ?? "application/octet-stream";
-        await storage.saveAsset(assetCollection(req.params.collection), req.params.key, req, mime, clientId);
+        await storageOf(req).saveAsset(assetCollection(req.params.collection), req.params.key, req, mime, clientId);
         res.json({ key: req.params.key, value: { mime } });
     });
     app.delete("/api/assets/:collection/:key", async (req, res) => {
         const clientId = req.headers["x-canvas-client-id"];
         if (typeof clientId !== "string") throw new StorageError("STORAGE_INVALID");
-        await storage.removeAsset(assetCollection(req.params.collection), req.params.key, clientId);
+        await storageOf(req).removeAsset(assetCollection(req.params.collection), req.params.key, clientId);
         res.status(204).end();
     });
 }

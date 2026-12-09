@@ -17,29 +17,53 @@ import { AGENT_PROTOCOL_VERSION, CanvasSession } from "../canvas/session.js";
 import { type ServerConfig } from "../config.js";
 import { logger } from "../utils/logger.js";
 import { createCanvasMcpServer } from "./mcp.js";
-import { AUTH_COOKIE, clearSessionCookie, createSessionToken, readCookie, sessionCookie, verifyPassword, verifySessionToken, type AuthOptions } from "./auth.js";
+import { AUTH_COOKIE, clearSessionCookie, createSessionToken, hashPasswordAsync, readCookie, sessionCookie, verifyPasswordAsync, verifySessionToken, type AuthOptions } from "./auth.js";
+import { isValidUsername, type StoredUser, type UserRepository } from "./users.js";
 import { canvasToolError } from "@infinite-canvas/shared/canvas/tools/errors";
+
+/** Express 的 Request 上附带的认证与上下文信息；Express 5 的类型不方便做模块扩展，显式断言。 */
+type AuthedRequest = Request & { user?: StoredUser; context?: UserContext };
+
+/** 按用户解析出的运行时上下文；本地模式固定返回同一份。 */
+export type UserContext = { storage: WorkspaceStorage; plugins: PluginManager; tasks: ModelTasks };
+export type ContextResolver = (userId: string) => Promise<UserContext>;
 
 const AUTH_TTL_SECONDS = 30 * 24 * 60 * 60;
 
-/** 认证模式下需要登录才能访问的路径；其余是登录页要用的静态资源。 */
+/** 需要登录的路径：除登录/注册/品牌接口以外的全部 API 与画布/MCP 通道。 */
 function requireLogin(path: string): boolean {
+    if (path === "/api/site") return false;
+    if (path.startsWith("/api/auth/")) return false;
     return path === "/mcp" || path.startsWith("/api/") || path.startsWith("/canvas/");
 }
 
-export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession, options?: { storage: WorkspaceStorage; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager; auth?: AuthOptions }) {
+export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession, options?: {
+    contextFor?: ContextResolver;
+    /** 多用户模式：每个用户一条画布会话，避免 Agent 请求串到别人的画布。 */
+    sessionFor?: (userId: string) => CanvasSession;
+    users?: UserRepository;
+    web?: RequestHandler;
+    auth?: AuthOptions;
+}) {
     const app = express();
     app.disable("x-powered-by");
     const auth = options?.auth;
+    const users = options?.users;
+    // 认证配置存在且有账号 = 多用户模式；有认证配置却没账号是危险的半配置，直接拒绝启动。
+    const multiUser = Boolean(auth && users);
+    if (multiUser && users!.count() === 0) {
+        throw new Error("已启用访问认证但没有任何账号：请先运行 migrate-storage 或创建管理员账号。");
+    }
     app.use((req, res, next) => {
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("X-Content-Type-Options", "nosniff");
-        if (auth) {
-            // 认证模式（公网部署）：不再依赖回环地址与同源判断，改为会话校验。
+        if (multiUser) {
             if (req.method === "OPTIONS") return void res.sendStatus(204);
-            if (req.path.startsWith("/api/auth/")) return next();
-            const signedIn = verifySessionToken(readCookie(req.headers.cookie, AUTH_COOKIE), auth.secret);
-            if (!signedIn && requireLogin(req.path)) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
+            const payload = verifySessionToken(readCookie(req.headers.cookie, AUTH_COOKIE), auth!.secret);
+            const found = payload ? users!.findById(payload.userId) : null;
+            const valid = found && !found.disabled && found.tokenVersion === payload!.tokenVersion;
+            (req as AuthedRequest).user = valid ? found : undefined;
+            if (!(req as AuthedRequest).user && requireLogin(req.path)) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
             return next();
         }
         if (!["127.0.0.1", "localhost", "[::1]"].includes(req.hostname)) return void res.sendStatus(403);
@@ -57,58 +81,100 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         if (protectedRoute && !sameOrigin) return void res.sendStatus(403);
         next();
     });
-    if (auth) {
-        app.post("/api/auth/login", express.json({ limit: "8kb" }), (req: Request, res: Response) => {
+    if (multiUser) {
+        const ttl = auth!.ttlSeconds ?? AUTH_TTL_SECONDS;
+        const signIn = (res: Response, user: StoredUser) => {
+            res.setHeader("Set-Cookie", sessionCookie(createSessionToken(auth!.secret, user.id, user.tokenVersion, ttl), ttl, auth!.secure === true));
+            res.json({ ok: true, user: { id: user.id, username: user.username, role: user.role } });
+        };
+        const registerEnabled = process.env.REGISTER_ENABLED === "1";
+        app.get("/api/auth/config", (_req: Request, res: Response) => {
+            res.json({ registerEnabled });
+        });
+        app.post("/api/auth/login", express.json({ limit: "8kb" }), async (req: Request, res: Response) => {
+            const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
             const password = typeof req.body?.password === "string" ? req.body.password : "";
-            if (!password || !verifyPassword(password, auth.passwordHash)) return void res.status(401).json({ ok: false, error: { code: "INVALID_CREDENTIALS", message: "密码不正确。" } });
-            const ttl = auth.ttlSeconds ?? AUTH_TTL_SECONDS;
-            res.setHeader("Set-Cookie", sessionCookie(createSessionToken(auth.secret, ttl), ttl, auth.secure === true));
-            res.json({ ok: true, user: { name: auth.user ?? "admin" } });
+            const user = username && password ? users!.findByUsername(username) : null;
+            // 用户名不存在与密码错误返回同一提示，避免枚举账号。
+            if (!user || user.disabled || !(await verifyPasswordAsync(password, user.passwordHash))) {
+                return void res.status(401).json({ ok: false, error: { code: "INVALID_CREDENTIALS", message: "用户名或密码不正确。" } });
+            }
+            signIn(res, user);
+        });
+        app.post("/api/auth/register", express.json({ limit: "8kb" }), async (req: Request, res: Response) => {
+            if (!registerEnabled) return void res.status(403).json({ ok: false, error: { code: "REGISTER_DISABLED", message: "当前未开放注册。" } });
+            const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
+            const password = typeof req.body?.password === "string" ? req.body.password : "";
+            if (!isValidUsername(username)) return void res.status(400).json({ ok: false, error: { code: "INVALID_USERNAME", message: "用户名需为 3–32 位字母、数字、下划线或连字符。" } });
+            if (password.length < 8) return void res.status(400).json({ ok: false, error: { code: "WEAK_PASSWORD", message: "密码至少 8 位。" } });
+            const user = users!.create({ username, passwordHash: await hashPasswordAsync(password) });
+            if (!user) return void res.status(409).json({ ok: false, error: { code: "USERNAME_TAKEN", message: "该用户名已被占用。" } });
+            signIn(res, user);
         });
         app.post("/api/auth/logout", (_req: Request, res: Response) => {
             res.setHeader("Set-Cookie", clearSessionCookie());
             res.json({ ok: true });
         });
         app.get("/api/auth/me", (req: Request, res: Response) => {
-            const signedIn = verifySessionToken(readCookie(req.headers.cookie, AUTH_COOKIE), auth.secret);
-            if (!signedIn) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
-            res.json({ ok: true, user: { name: auth.user ?? "admin" } });
+            const current = (req as AuthedRequest).user;
+            if (!current) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
+            res.json({ ok: true, user: { id: current.id, username: current.username, role: current.role } });
         });
     }
-    if (options) mountStorage(app, options.storage);
-    if (options) mountNetwork(app);
-    app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
-    app.use(express.json({ limit: "30mb" }));
-    if (options?.plugins) mountPlugins(app, options.plugins);
-    if (options) mountModels(app, options.storage, options.tasks ?? new ModelTasks(options.storage));
-    if (options) mountWorkspaceConfig(app, options.storage);
+    // 只为需要业务数据的请求解析上下文，静态资源和登录接口不建实例。
+    app.use((req, _res, next) => {
+        if (!options?.contextFor) return next();
+        if (!req.path.startsWith("/api/") && !req.path.startsWith("/canvas/") && req.path !== "/mcp") return next();
+        if (req.path.startsWith("/api/auth/")) return next();
+        const current = (req as AuthedRequest).user;
+        // 多用户模式下未登录请求已经在前面返回 401；本地模式没有用户，交给 contextFor 返回固定上下文。
+        if (multiUser && !current) return next();
+        options.contextFor(current?.id ?? "").then((context) => {
+            (req as AuthedRequest).context = context;
+            next();
+        }, next);
+    });
+    if (options?.contextFor) {
+        const contextOf = (req: any) => (req as AuthedRequest).context!;
+        mountStorage(app, (req) => contextOf(req).storage);
+        mountNetwork(app);
+        app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
+        app.use(express.json({ limit: "30mb" }));
+        mountPlugins(app, (req) => contextOf(req).plugins);
+        mountModels(app, (req) => contextOf(req).storage, (req) => contextOf(req).tasks);
+        mountWorkspaceConfig(app, (req) => contextOf(req).storage);
+    }
+    const sessionOf = (req: Request) => {
+        const current = (req as AuthedRequest).user;
+        return options?.sessionFor && current ? options.sessionFor(current.id) : session;
+    };
     app.get("/health", (_req, res) => res.json(session.health()));
     app.get("/config", (_req, res) => res.json({ ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, url: config.url, mcp: config.mcp }));
     app.post("/canvas/state", (req, res) => {
-        session.updateState(req.query.clientId as string, req.body.snapshot, req.body.pluginTools === true);
+        sessionOf(req).updateState(req.query.clientId as string, req.body.snapshot, req.body.pluginTools === true);
         res.json({ ok: true });
     });
     app.post("/canvas/activate", (req, res) => {
-        session.activateClient(req.query.clientId as string);
+        sessionOf(req).activateClient(req.query.clientId as string);
         res.json({ ok: true });
     });
     app.post("/canvas/result", (req, res) => {
-        const ok = session.resolveResult(req.query.clientId as string, req.body);
+        const ok = sessionOf(req).resolveResult(req.query.clientId as string, req.body);
         res.status(ok ? 200 : 409).json({ ok });
     });
     app.post("/api/tools/list", async (req, res) => {
-        res.json({ ok: true, result: await session.listPluginTools(req.body.clientId, req.body.projectId, requestSignal(res)) });
+        res.json({ ok: true, result: await sessionOf(req).listPluginTools(req.body.clientId, req.body.projectId, requestSignal(res)) });
     });
     app.post("/api/tools", async (req, res) => {
-        res.json({ ok: true, result: await session.callTool(req.body.name, req.body.input, req.body.clientId, req.body.projectId, requestSignal(res)) });
+        res.json({ ok: true, result: await sessionOf(req).callTool(req.body.name, req.body.input, req.body.clientId, req.body.projectId, requestSignal(res)) });
     });
     app.post("/mcp", async (req, res) => {
         const targetClientId = req.headers["x-canvas-client-id"] as string | undefined;
         const projectId = req.headers["x-canvas-project-id"] as string | undefined;
         const connection = requestSignal(res);
         const server = createCanvasMcpServer(
-            (name, input, clientId, requestedProjectId, signal) => session.callTool(name, input, targetClientId ?? clientId, projectId ?? requestedProjectId, signal ? AbortSignal.any([connection, signal]) : connection),
-            signal => session.listPluginTools(targetClientId, projectId, AbortSignal.any([connection, signal])),
+            (name, input, clientId, requestedProjectId, signal) => sessionOf(req).callTool(name, input, targetClientId ?? clientId, projectId ?? requestedProjectId, signal ? AbortSignal.any([connection, signal]) : connection),
+            signal => sessionOf(req).listPluginTools(targetClientId, projectId, AbortSignal.any([connection, signal])),
         );
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
         res.on("close", () => { void transport.close(); void server.close(); });
@@ -131,15 +197,19 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
 }
 
 // 推送改用 WebSocket：浏览器对同一地址最多 6 个普通连接，长连接会让多开的页面卡住，WebSocket 不占这部分名额。
-export function mountEventSockets(http: Server, session: CanvasSession, storage: WorkspaceStorage, auth?: AuthOptions) {
+export function mountEventSockets(http: Server, session: CanvasSession, storageFor: (userId: string | null) => WorkspaceStorage, users?: UserRepository, auth?: AuthOptions, sessionFor?: (userId: string) => CanvasSession) {
     const sockets = new WebSocketServer({ noServer: true });
     http.on("upgrade", (req, socket, head) => {
         const url = new URL(req.url!, "http://127.0.0.1");
         if (url.pathname !== "/events" && url.pathname !== "/api/storage/events") return;
-        // WebSocket 不受浏览器跨域限制，必须校验来源：认证模式校验会话，本地模式只接受本机同源页面。
-        if (auth) {
-            if (!verifySessionToken(readCookie(req.headers.cookie, AUTH_COOKIE), auth.secret)) return void socket.destroy();
-        } else if (!["127.0.0.1", "localhost", "[::1]"].includes(new URL(`http://${req.headers.host}`).hostname) || req.headers.origin !== `http://${req.headers.host}`) return void socket.destroy();
+        // WebSocket 不受浏览器跨域限制，必须校验来源：多用户模式校验会话，本地模式只接受本机同源页面。
+        let userId: string | null = null;
+        if (auth && users) {
+            const payload = verifySessionToken(readCookie(req.headers.cookie, AUTH_COOKIE), auth.secret);
+            const user = payload ? users.findById(payload.userId) : null;
+            if (!user || user.disabled || user.tokenVersion !== payload!.tokenVersion) return void socket.destroy();
+            userId = user.id;
+        } else if (auth || !["127.0.0.1", "localhost", "[::1]"].includes(new URL(`http://${req.headers.host}`).hostname) || req.headers.origin !== `http://${req.headers.host}`) return void socket.destroy();
         sockets.handleUpgrade(req, socket, head, (client) => {
             // 反向代理和隧道会掐断空闲连接（nginx 600s、Cloudflare 约 100s、家用 NAT 更短），
             // 每 25 秒发一次协议层 ping，让通道始终有数据流动，避免前端误判"存储不可用"。
@@ -148,10 +218,11 @@ export function mountEventSockets(http: Server, session: CanvasSession, storage:
             }, 25000);
             client.on("close", () => clearInterval(keepalive));
             client.on("error", () => clearInterval(keepalive));
-            if (url.pathname === "/api/storage/events") return watchStorage(client, storage);
+            if (url.pathname === "/api/storage/events") return watchStorage(client, storageFor(userId));
             const clientId = url.searchParams.get("clientId");
             if (!clientId) return void client.close(1008);
-            session.openEvents(clientId, client);
+            // 多用户下每个用户自己的画布会话，避免 Agent 事件推到别人的画布。
+            (sessionFor && userId ? sessionFor(userId) : session).openEvents(clientId, client);
         });
     });
 }

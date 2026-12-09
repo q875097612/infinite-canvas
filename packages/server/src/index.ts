@@ -8,7 +8,8 @@ import { FsStorage } from "./storage/fs-storage.js";
 import { SqliteStorage } from "./storage/sqlite-storage.js";
 import type { WorkspaceStorage } from "./storage/workspace-storage.js";
 import { CanvasSession } from "./canvas/session.js";
-import { createCanvasHttpApp, mountEventSockets } from "./server/http.js";
+import { createCanvasHttpApp, mountEventSockets, type UserContext } from "./server/http.js";
+import { createUserRepository } from "./server/users.js";
 import type { AuthOptions } from "./server/auth.js";
 import { createStaticWeb } from "./server/web.js";
 import type { ServerConfig } from "./config.js";
@@ -19,43 +20,112 @@ export type LocalWeb = { directory: string } | { create: (http: Server) => Promi
 
 export async function startLocalServer(options: { dataDirectory: string; web: LocalWeb; port: number; host?: string; auth?: AuthOptions; skipThirdPartyPlugins?: boolean; mcp?: ServerConfig["mcp"] }) {
     if ("directory" in options.web) await access(path.join(options.web.directory, "index.html"));
+
     // 存储后端：默认文件系统（本地 CLI 与现有部署），CANVAS_STORAGE=sqlite 切到数据库。
     const db = process.env.CANVAS_STORAGE === "sqlite" ? SqliteStorage.openDatabase(options.dataDirectory) : undefined;
-    const storage: WorkspaceStorage = db
-        ? SqliteStorage.open({ db, dataDirectory: options.dataDirectory, ownerId: process.env.CANVAS_OWNER_ID ?? "default" })
-        : await FsStorage.open(options.dataDirectory);
-    const plugins = new PluginManager(storage, options.skipThirdPartyPlugins);
-    let tasks: ModelTasks | undefined;
+    const users = db ? createUserRepository(db) : undefined;
+    // 有数据库 + 有认证配置 = 多用户模式；否则是单工作区（本地 CLI 或单用户 SQLite）。
+    const multiUser = Boolean(db && users && options.auth);
+
+    // 多用户下每个用户一份 storage/plugins/tasks；单工作区固定一份。
+    const storages = new Map<string, WorkspaceStorage>();
+    const contexts = new Map<string, Promise<UserContext>>();
+    const ownerId = process.env.CANVAS_OWNER_ID ?? "default";
+    let shared: { storage: WorkspaceStorage; plugins: PluginManager; tasks: ModelTasks } | undefined;
+
+    const storageOf = (userId: string): WorkspaceStorage => {
+        const cached = storages.get(userId);
+        if (cached) return cached;
+        const created = db
+            ? SqliteStorage.open({ db, dataDirectory: options.dataDirectory, ownerId: userId })
+            : shared!.storage;
+        storages.set(userId, created);
+        return created;
+    };
+
+    const contextFor = async (userId: string): Promise<UserContext> => {
+        if (!multiUser) return shared!;
+        const cached = contexts.get(userId);
+        if (cached) return cached;
+        const pending = (async () => {
+            const storage = storageOf(userId);
+            const plugins = new PluginManager(storage, options.skipThirdPartyPlugins);
+            const tasks = new ModelTasks(storage);
+            await tasks.ready;
+            return { storage, plugins, tasks };
+        })();
+        contexts.set(userId, pending);
+        return pending;
+    };
+
     const config: ServerConfig = { url: `http://127.0.0.1:${options.port}`, mcp: options.mcp };
     const http = createServer();
     let web: WebHost | undefined;
     let stopping: Promise<void> | undefined;
+
+    const shutdownContexts = async () => {
+        const pending = [...contexts.values()];
+        for (const item of pending) {
+            const context = await item.catch(() => null);
+            if (!context) continue;
+            try { await context.tasks.close(); } catch (error) { logger.error("关闭任务失败", { error }); }
+            try { await context.plugins.close(); } catch (error) { logger.error("关闭插件失败", { error }); }
+        }
+    };
+
     const close = () => stopping ??= (async () => {
         const closed = new Promise<void>((resolve) => http.close(() => resolve()));
         try {
             try {
-                await tasks?.close();
+                if (shared) {
+                    try { await shared.tasks.close(); } catch (error) { logger.error("关闭任务失败", { error }); }
+                    try { await shared.plugins.close(); } catch (error) { logger.error("关闭插件失败", { error }); }
+                } else {
+                    await shutdownContexts();
+                }
             } finally {
                 try {
-                    await plugins.close();
-                } finally {
-                    const results = await Promise.allSettled([storage.close(), web?.close()]);
+                    const results = await Promise.allSettled([...storages.values(), ...(shared ? [shared.storage] : [])].map((storage) => storage.close()));
                     db?.close();
-                    for (const result of results) if (result.status === "rejected") throw result.reason;
+                    const webResult = await Promise.allSettled([web?.close()]);
+                    for (const result of [...results, ...webResult]) if (result.status === "rejected") throw result.reason;
+                } finally {
+                    http.closeAllConnections();
                 }
             }
         } finally {
-            http.closeAllConnections();
             await closed;
         }
     })();
+
     try {
-        tasks = new ModelTasks(storage);
-        await tasks.ready;
+        if (!multiUser) {
+            const storage = db
+                ? SqliteStorage.open({ db, dataDirectory: options.dataDirectory, ownerId })
+                : await FsStorage.open(options.dataDirectory);
+            const plugins = new PluginManager(storage, options.skipThirdPartyPlugins);
+            const tasks = new ModelTasks(storage);
+            await tasks.ready;
+            shared = { storage, plugins, tasks };
+        }
         const middleware = "directory" in options.web ? createStaticWeb(options.web.directory) : (web = await options.web.create(http)).middleware;
         const session = new CanvasSession();
-        http.on("request", createCanvasHttpApp(config, session, { storage, web: middleware, plugins, tasks, auth: options.auth }));
-        mountEventSockets(http, session, storage, options.auth);
+        const sessions = new Map<string, CanvasSession>();
+        const sessionOf = (userId: string) => {
+            const cached = sessions.get(userId);
+            if (cached) return cached;
+            const created = new CanvasSession();
+            sessions.set(userId, created);
+            return created;
+        };
+        http.on("request", createCanvasHttpApp(config, session, {
+            contextFor,
+            sessionFor: multiUser ? sessionOf : undefined,
+            users: multiUser ? users : undefined,
+            web: middleware,
+            auth: options.auth,
+        }));
+        mountEventSockets(http, session, (userId) => storageOf(userId ?? ownerId), multiUser ? users : undefined, options.auth, multiUser ? sessionOf : undefined);
         await new Promise<void>((resolve, reject) => {
             http.once("error", reject);
             http.listen(options.port, options.host ?? "127.0.0.1", () => { http.off("error", reject); resolve(); });
