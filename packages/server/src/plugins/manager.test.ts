@@ -10,6 +10,7 @@ import { once } from "node:events";
 import { packTar } from "modern-tar";
 import { FsStorage } from "../storage/fs-storage.js";
 import { PluginManager } from "./manager.js";
+import { ModelTasks } from "../models/tasks.js";
 import { PLUGIN_PACKAGE_MAX_BYTES, createPluginPackage } from "@infinite-canvas/shared/plugins";
 import { createCanvasHttpApp } from "../server/http.js";
 import { CanvasSession } from "../canvas/session.js";
@@ -66,11 +67,12 @@ test("上传与软件源安装解压到插件目录，同名替换保留启用�
         }
         res.writeHead(404).end();
     }).listen(0, "127.0.0.1");
-    const http = createCanvasHttpApp({ url: "" }, new CanvasSession(), { storage, plugins: manager }).listen(0, "127.0.0.1");
+    const tasks = new ModelTasks(storage);
+    const http = createCanvasHttpApp({ url: "" }, new CanvasSession(), { contextFor: async () => ({ storage, plugins: manager, tasks }) }).listen(0, "127.0.0.1");
     await Promise.all([once(registry, "listening"), once(http, "listening")]);
     t.after(async () => {
         for (const server of [registry, http]) { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
-        await manager.close(); await storage.close(); await rm(directory, { recursive: true, force: true });
+        await tasks.close(); await manager.close(); await storage.close(); await rm(directory, { recursive: true, force: true });
     });
     origin = `http://127.0.0.1:${(registry.address() as { port: number }).port}`;
     await manager.configure({ registry: `${origin}/index.json` });

@@ -48,17 +48,28 @@ export async function migrateFsToSqlite(options: { dataDirectory: string; ownerI
         // 0. 认证先行：旧 auth.json 的密码哈希变成管理员账号，数据要挂在这个账号的真实 id 下
         const authPath = path.join(dataDirectory, "auth.json");
         const raw = await readFile(authPath, "utf8").catch(() => null);
+        const users = createUserRepository(db);
+        let owner: { id: string; username: string } | null = null;
         if (raw) {
             const legacy = JSON.parse(raw) as { passwordHash?: unknown; secret?: unknown; secure?: unknown; user?: unknown };
             if (typeof legacy.passwordHash === "string" && legacy.passwordHash) {
                 const username = typeof legacy.user === "string" && isValidUsername(legacy.user) ? legacy.user : "admin";
-                const created = createUserRepository(db).create({ username, passwordHash: legacy.passwordHash, role: "admin" });
+                const created = users.create({ username, passwordHash: legacy.passwordHash, role: "admin" });
                 if (created) {
-                    report.admin = created.username;
-                    report.ownerId = created.id;
+                    owner = { id: created.id, username: created.username };
                     await writeFile(authPath, JSON.stringify({ secret: legacy.secret, secure: legacy.secure === true }, null, 2), { mode: 0o600 });
                 }
             }
+        }
+        // 已经迁移过一次（auth.json 只剩 secret）时沿用库里最早的账号，
+        // 否则重跑会把数据写到占位的 owner 名下，登录后看不到东西。
+        if (!owner) {
+            const existing = users.list()[0];
+            if (existing) owner = { id: existing.id, username: existing.username };
+        }
+        if (owner) {
+            report.admin = owner.username;
+            report.ownerId = owner.id;
         }
 
         const target = SqliteStorage.open({ db, dataDirectory, ownerId: report.ownerId });
