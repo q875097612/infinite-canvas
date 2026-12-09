@@ -69,7 +69,8 @@ create table if not exists users (
   disabled      integer not null default 0,
   token_version integer not null default 1,
   quota_bytes   integer,
-  balance       integer not null default 0
+  balance       integer not null default 0,
+  must_change_password integer not null default 0
 );
 
 create table if not exists model_pricing (
@@ -192,6 +193,9 @@ export class SqliteStorage implements WorkspaceStorage {
         // 分享的浏览量是后加的列，老库补上。
         const shareColumns = new Set((db.prepare("pragma table_info(shares)").all() as { name: string }[]).map((row) => row.name));
         if (!shareColumns.has("views")) db.exec("alter table shares add column views integer not null default 0");
+        // 首次登录强制改密也是后加的。
+        const userColumns = new Set((db.prepare("pragma table_info(users)").all() as { name: string }[]).map((row) => row.name));
+        if (!userColumns.has("must_change_password")) db.exec("alter table users add column must_change_password integer not null default 0");
     }
 
     /** 打开（或创建）数据目录下的 app.db，并应用 schema。 */

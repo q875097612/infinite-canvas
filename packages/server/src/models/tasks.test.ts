@@ -74,3 +74,21 @@ test("看门狗：刚更新过的运行中任务不动它", async (t) => {
     const record = await storage.read<{ snapshot: { status: string } }>("task", "t3");
     assert.equal(record?.value?.snapshot.status, "running");
 });
+
+test("并发上限：进行中的任务达到上限后拒绝新提交", async (t) => {
+    const { storage, billing } = await fixture(t);
+    process.env.MODEL_CONCURRENCY_LIMIT = "2";
+    t.after(() => { delete process.env.MODEL_CONCURRENCY_LIMIT; });
+    billing.reserve("busy1", 1, "ch", "img");
+    billing.reserve("busy2", 1, "ch", "img");
+
+    const tasks = new ModelTasks(storage, billing);
+    t.after(() => tasks.close());
+    await tasks.ready;
+    await assert.rejects(
+        tasks.submit("t_new", { action: "image", call: { groupId: "g", model: "img", scriptId: "s", script: "", systemPrompt: "", reasoningEffort: "auto" }, prompt: "x" }),
+        { code: "MODEL_CONCURRENCY_LIMIT" },
+    );
+    // 没到上限的单用户可以继续提交（这里只验证错误码，不真的跑生成）。
+    assert.equal(billing.running(), 2);
+});

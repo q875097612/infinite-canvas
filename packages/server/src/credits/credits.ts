@@ -20,12 +20,15 @@ export type TaskBilling = {
     settle(taskId: string, succeeded: number): void;
     /** 任务失败或取消：撤销预占，不扣费。 */
     release(taskId: string): void;
+    /** 当前进行中的任务数，用于用户级并发上限。 */
+    running(): number;
 };
 
 export function createCreditService(db: DatabaseSync, userId: string) {
     const balanceOf = db.prepare("select balance from users where id = ?");
     // 运行中的任务把预估额度占住，避免并发提交时全部通过余额检查。
     const heldOf = db.prepare("select coalesce(sum(unit_credits), 0) as held from tasks where owner_id = ? and status = 'running'");
+    const runningOf = db.prepare("select count(*) as n from tasks where owner_id = ? and status = 'running'");
     const priceOf = db.prepare("select credits, unit from model_pricing where channel_id = ? and model = ?");
     const insertTask = db.prepare(`
         insert into tasks (id, owner_id, kind, status, quantity, succeeded, credits, unit_credits, channel_id, model, created_at, updated_at)
@@ -47,7 +50,15 @@ export function createCreditService(db: DatabaseSync, userId: string) {
     }
 
     function available(): number {
-        return balance() - (heldOf.get(userId) as { held: number }).held;
+        return balance() - reserved();
+    }
+
+    function reserved(): number {
+        return (heldOf.get(userId) as { held: number }).held;
+    }
+
+    function running(): number {
+        return (runningOf.get(userId) as { n: number }).n;
     }
 
     function unitPrice(channelId: string, model: string): number | null {
@@ -82,6 +93,8 @@ export function createCreditService(db: DatabaseSync, userId: string) {
 
     return {
         balance,
+        reserved,
+        running,
         available,
         unitPrice,
 
@@ -119,6 +132,7 @@ export function createCreditService(db: DatabaseSync, userId: string) {
                 release(taskId) {
                     failTask.run(new Date().toISOString(), taskId, userId);
                 },
+                running,
             };
         },
     };

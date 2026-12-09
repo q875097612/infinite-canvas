@@ -24,6 +24,7 @@ import { readImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob } from "@workbench/services/file-storage";
 import { saveGeneratedAsset } from "@workbench/stores/use-asset-store";
 import { findGroupModel, useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
+import { useCreditsStore } from "@workbench/stores/use-credits-store";
 import { nanoid } from "nanoid";
 import { takeCreateDraft } from "@workbench/services/create/draft";
 import type { ReferenceImage } from "@workbench/types/image";
@@ -116,6 +117,9 @@ export default function CreatePage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    // 进入创作页先取一次余额与今日对话次数；生成提交后再刷新一次（扣费在任务结束时发生）。
+    useEffect(() => { void useCreditsStore.getState().refresh(); }, []);
+
     useEffect(() => {
         if (!loaded) return;
         for (const log of logs) generation.resume(log);
@@ -195,9 +199,12 @@ export default function CreatePage() {
     const runGeneration = async (kind: CreateKind, text: string, onStarted?: () => void) => {
         touched.current = true;
         const options = { prompt: text, sessionId: activeSessionId, references: kind === "audio" ? [] : references, onStarted };
+        // 生成成功后扣费发生在服务端任务结束时，稍后再取一次余额。
+        window.setTimeout(() => { void useCreditsStore.getState().refresh(); }, 4000);
         if (kind === "image") await generation.generateImage(options);
         else if (kind === "video") await generation.generateVideo(options);
         else await generation.generateAudio(options);
+        void useCreditsStore.getState().refresh();
     };
 
     const confirmAgentGeneration = async (item: Extract<CreateAgentItem, { role: "tool" }>, overrides: Partial<AiConfig>) => {

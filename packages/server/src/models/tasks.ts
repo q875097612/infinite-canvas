@@ -110,6 +110,9 @@ export class ModelTasks {
             // 先占额度再跑：余额不足直接拒绝，避免并发提交一起通过检查。
             // 只有系统渠道计费；用户自带 Key 的渠道免费，也不做定价检查。
             if (this.billing) {
+                // 用户级并发上限：预占挡住"超支"，但挡不住"开一堆任务把上游占满"。
+                const limit = Number(process.env.MODEL_CONCURRENCY_LIMIT ?? 3);
+                if (Number.isFinite(limit) && limit > 0 && this.billing.running() >= limit) throw new ModelExecutionError("MODEL_CONCURRENCY_LIMIT");
                 let channelId = "";
                 let source: "user" | "system" = "user";
                 try {

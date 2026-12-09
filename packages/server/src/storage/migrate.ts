@@ -54,7 +54,7 @@ export async function migrateFsToSqlite(options: { dataDirectory: string; ownerI
             const legacy = JSON.parse(raw) as { passwordHash?: unknown; secret?: unknown; secure?: unknown; user?: unknown };
             if (typeof legacy.passwordHash === "string" && legacy.passwordHash) {
                 const username = typeof legacy.user === "string" && isValidUsername(legacy.user) ? legacy.user : "admin";
-                const created = users.create({ username, passwordHash: legacy.passwordHash, role: "admin" });
+                const created = users.create({ username, passwordHash: legacy.passwordHash, role: "admin", mustChangePassword: false });
                 if (created) {
                     owner = { id: created.id, username: created.username };
                     await writeFile(authPath, JSON.stringify({ secret: legacy.secret, secure: legacy.secure === true }, null, 2), { mode: 0o600 });

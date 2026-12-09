@@ -4,7 +4,8 @@ import "@infinite-canvas/workbench/styles/app.css";
 
 import LoginPage from "@infinite-canvas/workbench/pages/login";
 import LandingPage from "@infinite-canvas/workbench/pages/landing";
-import { fetchMe } from "@infinite-canvas/workbench/services/auth/client";
+import SetPasswordPage from "@infinite-canvas/workbench/pages/password";
+import { fetchMe, signOut, type SessionUser } from "@infinite-canvas/workbench/services/auth/client";
 import { startLocal } from "@infinite-canvas/workbench/startup/local";
 import { useAuthStore } from "@infinite-canvas/workbench/stores/use-auth-store";
 
@@ -77,9 +78,26 @@ function showLogin() {
             <LoginPage
                 onSignedIn={(user) => {
                     useAuthStore.getState().setUser(user);
+                    // 管理员设的临时密码：先改密再进工作台。
+                    if (user.mustChangePassword) { showSetPassword(user); return; }
                     void enterApp();
                 }}
                 onBack={showLanding}
+            />
+        </Frame>,
+    );
+}
+
+function showSetPassword(user: SessionUser) {
+    reactRoot.render(
+        <Frame>
+            <SetPasswordPage
+                user={user}
+                onChanged={(next) => {
+                    useAuthStore.getState().setUser(next);
+                    void enterApp();
+                }}
+                onSignOut={() => { void signOut().then(() => location.reload()); }}
             />
         </Frame>,
     );
@@ -103,7 +121,10 @@ async function boot() {
         return;
     }
     // 登录态来自服务端 cookie，界面顶栏只需要一份用户名与角色。
-    if (session.status === "signed-in") useAuthStore.getState().setUser(session.user);
+    if (session.status === "signed-in") {
+        useAuthStore.getState().setUser(session.user);
+        if (session.user.mustChangePassword) { showSetPassword(session.user); return; }
+    }
     await enterApp();
 }
 

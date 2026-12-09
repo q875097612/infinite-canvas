@@ -19,6 +19,12 @@ export function mountPricing(app: Express, db: DatabaseSync, currentUser: (req: 
         res.json({ items: (list.all() as { model: string; credits: number }[]).map((row) => ({ model: row.model, credits: row.credits })) });
     });
 
+    // 登录用户可读的定价表：生成按钮需要它算“本次预计消耗”，不含任何密钥信息。
+    app.get("/api/pricing", (req: Request, res: Response) => {
+        if (!currentUser(req)) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
+        res.json({ items: (list.all() as { model: string; credits: number }[]).map((row) => ({ model: row.model, credits: row.credits })) });
+    });
+
     app.put("/api/admin/pricing", express.json({ limit: "64kb" }), (req: Request, res: Response) => {
         if (currentUser(req)?.role !== "admin") return void res.status(403).json({ ok: false, error: { code: "FORBIDDEN", message: "只有管理员可以修改积分定价。" } });
         const model = typeof req.body?.model === "string" ? req.body.model.trim() : "";

@@ -32,6 +32,7 @@ export const modelErrorMessages = {
     MODEL_UNAVAILABLE: "无法连接本地程序，请重新打开启动时显示的地址后重试。",
     MODEL_CREDIT_INSUFFICIENT: "可用积分不足，无法开始新的生成。请联系管理员充值后再试。",
     MODEL_PRICING_MISSING: "这个模型暂未开放使用，请换一个模型或联系管理员。",
+    MODEL_CONCURRENCY_LIMIT: "同时进行的生成任务太多，请等前面的任务完成后再试。",
     MODEL_RESULT_MISSING: "未能读取生成结果，请稍后查询任务或检查模型配置。",
     SCRIPT_STORAGE_REQUIRED: "此参考素材需要公开链接，请先在设置的「对象存储」中填写上传信息，或改用公开链接。",
     SCRIPT_STORAGE_PUBLIC_URL_REQUIRED: "请在「对象存储」中填写可公开访问的地址，本机或内网地址无法用于生成。",

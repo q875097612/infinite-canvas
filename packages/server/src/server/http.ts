@@ -2,6 +2,7 @@ import { ModelTasks } from "../models/tasks.js";
 import type { PluginManager } from "../plugins/manager.js";
 import { mountPlugins } from "./plugins.js";
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
@@ -34,7 +35,7 @@ export type UserContext = { storage: WorkspaceStorage; plugins: PluginManager; t
 export type ContextResolver = (userId: string) => Promise<UserContext>;
 
 /** 管理端需要的积分操作；CreditService 结构上满足。 */
-export type CreditAccess = { available(): number; grant(amount: number, reason: string, refId?: string | null, idempotencyKey?: string | null): number };
+export type CreditAccess = { available(): number; balance(): number; reserved(): number; running(): number; grant(amount: number, reason: string, refId?: string | null, idempotencyKey?: string | null): number };
 
 const AUTH_TTL_SECONDS = 30 * 24 * 60 * 60;
 
@@ -76,6 +77,23 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     if (multiUser && users!.count() === 0) {
         throw new Error("已启用访问认证但没有任何账号：请先运行 migrate-storage 或创建管理员账号。");
     }
+    // Agent 对话不扣积分，但按人按天限次；统计复用 tasks 表的 text 记录，不新增表。
+    const agentDailyLimit = (() => {
+        const value = Number(process.env.AGENT_DAILY_LIMIT ?? 200);
+        return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 200;
+    })();
+    const agentUsageOf = (userId: string): { used: number; limit: number } => {
+        if (!options?.database) return { used: 0, limit: agentDailyLimit };
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        const row = options.database.prepare("select count(*) as n from tasks where owner_id = ? and kind = 'text' and created_at >= ?").get(userId, start.toISOString()) as { n: number };
+        return { used: row.n, limit: agentDailyLimit };
+    };
+    const recordAgentTurn = (userId: string) => {
+        if (!options?.database) return;
+        const now = new Date().toISOString();
+        options.database.prepare("insert into tasks (id, owner_id, kind, status, quantity, succeeded, credits, unit_credits, created_at, updated_at) values (?, ?, 'text', 'completed', 1, 1, 0, 0, ?, ?)").run(`t_${randomUUID()}`, userId, now, now);
+    };
     app.use((req, res, next) => {
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("X-Content-Type-Options", "nosniff");
@@ -106,7 +124,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     if (multiUser) {
         const ttl = auth!.ttlSeconds ?? AUTH_TTL_SECONDS;
         // 登录/注册/me 统一返回同一份用户视图，前端只需要认这一个结构。
-        const userView = (user: StoredUser) => ({ id: user.id, username: user.username, role: user.role, credits: options?.creditsFor?.(user.id)?.available() ?? null });
+        const userView = (user: StoredUser) => ({ id: user.id, username: user.username, role: user.role, credits: options?.creditsFor?.(user.id)?.available() ?? null, mustChangePassword: user.mustChangePassword });
         const signIn = (res: Response, user: StoredUser) => {
             res.setHeader("Set-Cookie", sessionCookie(createSessionToken(auth!.secret, user.id, user.tokenVersion, ttl), ttl, auth!.secure === true));
             res.json({ ok: true, user: userView(user) });
@@ -131,7 +149,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
             const password = typeof req.body?.password === "string" ? req.body.password : "";
             if (!isValidUsername(username)) return void res.status(400).json({ ok: false, error: { code: "INVALID_USERNAME", message: "用户名需为 3–32 位字母、数字、下划线或连字符。" } });
             if (password.length < 8) return void res.status(400).json({ ok: false, error: { code: "WEAK_PASSWORD", message: "密码至少 8 位。" } });
-            const user = users!.create({ username, passwordHash: await hashPasswordAsync(password) });
+            const user = users!.create({ username, passwordHash: await hashPasswordAsync(password), mustChangePassword: false });
             if (!user) return void res.status(409).json({ ok: false, error: { code: "USERNAME_TAKEN", message: "该用户名已被占用。" } });
             options?.onUserRegistered?.(user);
             signIn(res, user);
@@ -140,10 +158,36 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
             res.setHeader("Set-Cookie", clearSessionCookie());
             res.json({ ok: true });
         });
+        // 自己改密码：校验旧密码，改完推进 tokenVersion 并给当前会话换一张票。
+        app.post("/api/auth/password", express.json({ limit: "8kb" }), async (req: Request, res: Response) => {
+            const current = (req as AuthedRequest).user;
+            if (!current) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
+            const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+            const newPassword = typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+            if (!(await verifyPasswordAsync(currentPassword, current.passwordHash))) return void res.status(400).json({ ok: false, error: { code: "INVALID_CURRENT_PASSWORD", message: "当前密码不正确。" } });
+            if (newPassword.length < 8) return void res.status(400).json({ ok: false, error: { code: "WEAK_PASSWORD", message: "新密码至少 8 位。" } });
+            if (newPassword === currentPassword) return void res.status(400).json({ ok: false, error: { code: "SAME_PASSWORD", message: "新密码不能与当前密码相同。" } });
+            users!.changePassword(current.id, await hashPasswordAsync(newPassword));
+            const updated = users!.findById(current.id)!;
+            // 旧 tokenVersion 已经作废，当前这个窗口要重新签发一次，否则改完密码自己就被踢了。
+            res.setHeader("Set-Cookie", sessionCookie(createSessionToken(auth!.secret, updated.id, updated.tokenVersion, ttl), ttl, auth!.secure === true));
+            res.json({ ok: true, user: userView(updated) });
+        });
         app.get("/api/auth/me", (req: Request, res: Response) => {
             const current = (req as AuthedRequest).user;
             if (!current) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
             res.json({ ok: true, user: userView(current) });
+        });
+        // 余额明细：前端在生成按钮旁展示余额、进行中占用与今日对话次数。
+        app.get("/api/credits", (req: Request, res: Response) => {
+            const current = (req as AuthedRequest).user;
+            if (!current) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
+            const credits = options?.creditsFor?.(current.id);
+            res.json({
+                ok: true,
+                credits: credits ? { balance: credits.balance(), reserved: credits.reserved(), available: credits.available(), running: credits.running() } : null,
+                agent: options?.database ? agentUsageOf(current.id) : null,
+            });
         });
         if (options?.database) mountPricing(app, options.database, (req) => (req as AuthedRequest).user);
         if (options?.creditsFor) mountAdminUsers(app, { users: users!, creditsFor: options.creditsFor, actorOf: (req) => (req as AuthedRequest).user });
@@ -178,6 +222,19 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
         app.use(express.json({ limit: "30mb" }));
         mountPlugins(app, (req) => contextOf(req).plugins);
+        // Agent 对话按人按天限次；必须注册在 mountModels 的路由之前。
+        if (multiUser && options.database) {
+            app.use("/api/models/agent", (req: Request, res: Response, next: NextFunction) => {
+                const current = (req as AuthedRequest).user;
+                if (!current) return next();
+                const usage = agentUsageOf(current.id);
+                if (usage.limit > 0 && usage.used >= usage.limit) {
+                    return void res.status(429).json({ error: { code: "AGENT_DAILY_LIMIT", message: `今天的对话次数已用完（${usage.limit} 轮），明天再来。` } });
+                }
+                recordAgentTurn(current.id);
+                next();
+            });
+        }
         mountModels(app, (req) => contextOf(req).storage, (req) => contextOf(req).tasks, options.systemChannels ?? (() => []));
         mountWorkspaceConfig(app, (req) => contextOf(req).storage);
     }

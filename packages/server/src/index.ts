@@ -11,6 +11,7 @@ import { CanvasSession } from "./canvas/session.js";
 import { createCanvasHttpApp, mountEventSockets, type UserContext } from "./server/http.js";
 import { createUserRepository } from "./server/users.js";
 import { createCreditService, type CreditService } from "./credits/credits.js";
+import { reconcileBalances } from "./credits/reconcile.js";
 import { loadSystemChannels, saveSystemChannels } from "./models/system-channels.js";
 import { mountAdminChannels } from "./server/admin-channels.js";
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
@@ -80,6 +81,15 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     const http = createServer();
     let web: WebHost | undefined;
     let stopping: Promise<void> | undefined;
+    // 每小时对一次账：余额是缓存，流水才是真相。
+    const reconcileTimer = db ? setInterval(() => {
+        try {
+            for (const drift of reconcileBalances(db)) logger.warn("积分余额与流水不一致，已按流水修正", drift);
+        } catch (error) {
+            logger.error("积分对账失败", { error });
+        }
+    }, 60 * 60_000) : undefined;
+    reconcileTimer?.unref();
 
     const shutdownContexts = async () => {
         const pending = [...contexts.values()];
@@ -92,6 +102,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     };
 
     const close = () => stopping ??= (async () => {
+        if (reconcileTimer) clearInterval(reconcileTimer);
         const closed = new Promise<void>((resolve) => http.close(() => resolve()));
         try {
             try {

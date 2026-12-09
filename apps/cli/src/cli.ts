@@ -39,7 +39,7 @@ export async function runCli(web: LocalWeb, entryUrl: string) {
             if (password.length < 8) throw new Error("WEAK_PASSWORD");
             const db = SqliteStorage.openDatabase(dataDirectory);
             try {
-                const created = createUserRepository(db).create({ username, passwordHash: await hashPasswordAsync(password), role: "admin" });
+                const created = createUserRepository(db).create({ username, passwordHash: await hashPasswordAsync(password), role: "admin", mustChangePassword: false });
                 if (!created) throw new Error("USERNAME_TAKEN");
                 console.log(`已创建管理员 ${created.username}（id ${created.id}）\n数据目录：${dataDirectory}`);
             } finally {

@@ -8,6 +8,8 @@ export type SessionUser = {
     role: "user" | "admin";
     /** 可用积分；服务端未启用积分时为 null。 */
     credits?: number | null;
+    /** 管理员设的临时密码还没改：登录后必须先改密。 */
+    mustChangePassword?: boolean;
 };
 
 export type MeResult = { status: "signed-in"; user: SessionUser } | { status: "signed-out" } | { status: "no-auth" } | { status: "unavailable" };
@@ -24,6 +26,7 @@ function parseUser(value: Partial<SessionUser> | undefined): SessionUser | null 
         username: value.username,
         role: value.role === "admin" ? "admin" : "user",
         credits: typeof value.credits === "number" ? value.credits : null,
+        mustChangePassword: value.mustChangePassword === true,
     };
 }
 
@@ -91,4 +94,28 @@ export function register(username: string, password: string): Promise<AuthorizeR
 
 export async function signOut(): Promise<void> {
     await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => undefined);
+}
+
+/** 改密码：成功返回新的用户视图（服务端会同时换发会话 cookie）。 */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<AuthorizeResult> {
+    try {
+        const response = await fetch("/api/auth/password", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ currentPassword, newPassword }),
+        });
+        const data = (await response.json().catch(() => null)) as { ok?: unknown; user?: Partial<SessionUser>; error?: { code?: unknown; message?: unknown } } | null;
+        if (response.ok && data?.ok !== false) {
+            const user = parseUser(data?.user);
+            return user ? { ok: true, user } : { ok: false, message: "密码已修改，请重新登录。" };
+        }
+        return {
+            ok: false,
+            message: typeof data?.error?.message === "string" && data.error.message ? data.error.message : "密码没有修改成功，请稍后重试。",
+            code: typeof data?.error?.code === "string" ? data.error.code : undefined,
+        };
+    } catch {
+        return { ok: false, message: "无法连接到服务，请稍后重试。" };
+    }
 }
