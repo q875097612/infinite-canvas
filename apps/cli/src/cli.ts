@@ -9,18 +9,20 @@ import { startLocalServer, type LocalWeb } from "@infinite-canvas/server";
 import { startMcpServer } from "@infinite-canvas/server/server/mcp";
 import { DEFAULT_PORT, saveConfig } from "@infinite-canvas/server/config";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
-import { authFromEnv, authFromFile, hashPassword } from "@infinite-canvas/server/server/auth";
+import { authFromEnv, authFromFile, hashPassword, hashPasswordAsync } from "@infinite-canvas/server/server/auth";
+import { createUserRepository, isValidUsername } from "@infinite-canvas/server/server/users";
 import { migrateFsToSqlite } from "@infinite-canvas/server/storage/migrate";
+import { SqliteStorage } from "@infinite-canvas/server/storage/sqlite-storage";
 
 export async function runCli(web: LocalWeb, entryUrl: string) {
     const desktop = process.env.INFINITE_CANVAS_DESKTOP_HOST === "1" && typeof process.send === "function";
     try {
         const { values, positionals } = parseArgs({
             allowPositionals: true,
-            options: { registry: { type: "string" }, "data-dir": { type: "string", default: path.join(homedir(), ".infinite-canvas", "workspace") }, port: { type: "string", default: String(DEFAULT_PORT) }, host: { type: "string", default: "127.0.0.1" }, "owner-id": { type: "string", default: "default" }, overwrite: { type: "boolean" }, open: { type: "boolean" }, "skip-plugins": { type: "boolean" }, help: { type: "boolean", short: "h" }, debug: { type: "boolean" } },
+            options: { registry: { type: "string" }, "data-dir": { type: "string", default: path.join(homedir(), ".infinite-canvas", "workspace") }, port: { type: "string", default: String(DEFAULT_PORT) }, host: { type: "string", default: "127.0.0.1" }, "owner-id": { type: "string", default: "default" }, username: { type: "string" }, password: { type: "string" }, overwrite: { type: "boolean" }, open: { type: "boolean" }, "skip-plugins": { type: "boolean" }, help: { type: "boolean", short: "h" }, debug: { type: "boolean" } },
         });
         if (values.help) {
-            console.log("用法：infinite-canvas serve [--data-dir <目录>] [--port <端口>] [--open] [--skip-plugins]\n      infinite-canvas mcp\n      infinite-canvas plugin add|update|remove|enable|disable|list|registry\n\nserve 启动画布并把业务数据保存在目录中；mcp 连接已启动的服务。\n--skip-plugins 本次跳过第三方插件启动，保留数据和启用选择，可在插件设置中逐个重新启用。\n需要 Node.js 22 或更高版本。按 Ctrl+C 停止服务。");
+            console.log("用法：infinite-canvas serve [--data-dir <目录>] [--port <端口>] [--open] [--skip-plugins]\n      infinite-canvas mcp\n      infinite-canvas create-admin [--data-dir <目录>] [--username <名字>]\n      infinite-canvas migrate-storage [--data-dir <目录>]\n      infinite-canvas plugin add|update|remove|enable|disable|list|registry\n\nserve 启动画布并把业务数据保存在目录中；mcp 连接已启动的服务。\n--skip-plugins 本次跳过第三方插件启动，保留数据和启用选择，可在插件设置中逐个重新启用。\ncreate-admin 在 SQLite 数据目录里建管理员，密码推荐用环境变量 IC_ADMIN_PASSWORD 传入。\n需要 Node.js 22 或更高版本。按 Ctrl+C 停止服务。");
         } else if (positionals[0] === "hash") {
             const password = positionals[1];
             if (!password) throw new Error("MISSING_PASSWORD");
@@ -28,6 +30,21 @@ export async function runCli(web: LocalWeb, entryUrl: string) {
         } else if (positionals[0] === "migrate-storage") {
             const report = await migrateFsToSqlite({ dataDirectory: path.resolve(values["data-dir"]), ownerId: values["owner-id"], overwrite: values.overwrite });
             console.log(JSON.stringify(report, null, 2));
+        } else if (positionals[0] === "create-admin") {
+            const dataDirectory = path.resolve(values["data-dir"]);
+            const username = values.username ?? "admin";
+            // 优先环境变量：命令行参数会留在进程列表里，不适合放密码。
+            const password = process.env.IC_ADMIN_PASSWORD ?? values.password ?? "";
+            if (!isValidUsername(username)) throw new Error("INVALID_USERNAME");
+            if (password.length < 8) throw new Error("WEAK_PASSWORD");
+            const db = SqliteStorage.openDatabase(dataDirectory);
+            try {
+                const created = createUserRepository(db).create({ username, passwordHash: await hashPasswordAsync(password), role: "admin" });
+                if (!created) throw new Error("USERNAME_TAKEN");
+                console.log(`已创建管理员 ${created.username}（id ${created.id}）\n数据目录：${dataDirectory}`);
+            } finally {
+                db.close();
+            }
         } else if (positionals[0] === "plugin") {
             await runPluginCommand(positionals.slice(1), path.resolve(values["data-dir"]), values.registry);
         } else if (positionals.length === 1 && positionals[0] === "mcp") {
@@ -80,6 +97,9 @@ export async function runCli(web: LocalWeb, entryUrl: string) {
             ENOENT: "找不到启动所需文件，请检查安装是否完整。",
             INVALID_PORT: "端口必须是 1 到 65535 之间的整数。",
             INVALID_COMMAND: "未知命令，请运行 infinite-canvas --help 查看用法。",
+            INVALID_USERNAME: "用户名需为 3–32 位字母、数字、下划线或连字符。",
+            WEAK_PASSWORD: "密码至少 8 位；也可以设置环境变量 IC_ADMIN_PASSWORD。",
+            USERNAME_TAKEN: "该用户名已被占用，请换一个或直接登录。",
         };
         const message = error instanceof StorageError ? error.message : messages[String(code)] ?? "无法启动画布，请检查命令参数和数据目录权限。";
         console.error(message);
