@@ -145,7 +145,8 @@ export const nodeStop = defineCommand({ id: "builtin:node-stop", scope: "project
 export const nodeOpenPanel = defineCommand({ id: "builtin:node-open-panel", scope: "project", input: nodeInput, output: z.void() });
 export const nodeSetTextContent = defineCommand({ id: "builtin:node-set-text-content", scope: "project", input: nodeInput.extend({ content: z.string() }), output: canvasSnapshotSchema });
 export const nodePreviewImage = defineCommand({ id: "builtin:node-preview-image", scope: "project", input: nodeInput.extend({ slotId: z.string().optional() }), output: z.void() });
-const mediaImportTarget = z.object({ nodeId: z.string().optional(), position: z.object({ x: z.number().finite(), y: z.number().finite() }).strict() }).strict();
+// referenceTo：把文件作为参考图插到目标节点左侧并自动连线，此时 position 不再需要。
+const mediaImportTarget = z.object({ nodeId: z.string().optional(), position: z.object({ x: z.number().finite(), y: z.number().finite() }).strict().optional(), referenceTo: z.string().optional() }).strict();
 const importFiles = z.array(z.custom<File>((value) => value instanceof File));
 export const canvasImportMedia = defineCommand({ id: "builtin:canvas-import-media", scope: "project", input: z.union([mediaImportTarget.extend({ files: importFiles }), z.object({ sourceNodeId: z.string(), files: importFiles }).strict()]), output: canvasSnapshotSchema });
 const mediaAsset = z.object({ title: z.string(), url: z.string().optional(), storageKey: z.string().optional(), width: z.number().finite(), height: z.number().finite(), bytes: z.number().finite(), mimeType: z.string() }).strict();
@@ -158,8 +159,10 @@ export const canvasInsertAsset = defineCommand({
             mediaAsset.extend({ kind: z.literal("video") }),
             mediaAsset.extend({ kind: z.literal("audio") }),
         ]).refine((asset) => asset.kind === "text" || Boolean(asset.storageKey || asset.url)),
-        position: z.object({ x: z.number().finite(), y: z.number().finite() }).strict(),
-    }).strict(),
+        position: z.object({ x: z.number().finite(), y: z.number().finite() }).strict().optional(),
+        // 指定目标节点时，资产会插到它左侧并自动连线，直接成为参考图。
+        referenceTo: z.string().optional(),
+    }).strict().refine((value) => Boolean(value.position || value.referenceTo), { message: "position 与 referenceTo 至少需要一个" }),
     output: canvasSnapshotSchema,
 });
 
