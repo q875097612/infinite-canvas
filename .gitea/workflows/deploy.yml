@@ -18,12 +18,14 @@ jobs:
         --volume /vol1/docker/infinite-canvas:/vol1/docker/infinite-canvas
     steps:
       - name: Checkout
+        env:
+          REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          echo "repo=${GITHUB_REPOSITORY} server=${GITHUB_SERVER_URL} token=${#GITHUB_TOKEN} gitea-token=${#GITEA_TOKEN} runtime=${#ACTIONS_RUNTIME_TOKEN}"
+          echo "repo=${GITHUB_REPOSITORY} token=${#REPO_TOKEN}"
           git config --global --add safe.directory '*'
           git init -q .
-          git remote add origin "http://oauth2:${GITHUB_TOKEN}@127.0.0.1:3000/${GITHUB_REPOSITORY}.git"
+          git remote add origin "http://oauth2:${REPO_TOKEN}@127.0.0.1:3000/${GITHUB_REPOSITORY}.git"
           git fetch --depth 1 origin main
           git checkout -q FETCH_HEAD
           git log -1 --oneline
