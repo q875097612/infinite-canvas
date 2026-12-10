@@ -22,7 +22,6 @@ jobs:
           REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          echo "repo=${GITHUB_REPOSITORY} token=${#REPO_TOKEN}"
           git config --global --add safe.directory '*'
           git init -q .
           git remote add origin "http://oauth2:${REPO_TOKEN}@127.0.0.1:3000/${GITHUB_REPOSITORY}.git"
@@ -39,6 +38,8 @@ jobs:
           corepack enable
           corepack prepare pnpm@12.6.0 --activate
           pnpm config set registry https://registry.npmmirror.com
+          # 复用 runner 的 npm-cache 挂载，避免每次重新下载依赖。
+          pnpm config set store-dir /root/.npm/pnpm-store
           pnpm install --frozen-lockfile
 
       - name: Build
