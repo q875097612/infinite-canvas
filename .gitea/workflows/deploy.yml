@@ -20,6 +20,7 @@ jobs:
       - name: Checkout
         run: |
           set -e
+          echo "repo=${GITHUB_REPOSITORY} server=${GITHUB_SERVER_URL} token=${#GITHUB_TOKEN} gitea-token=${#GITEA_TOKEN} runtime=${#ACTIONS_RUNTIME_TOKEN}"
           git config --global --add safe.directory '*'
           git init -q .
           git remote add origin "http://oauth2:${GITHUB_TOKEN}@127.0.0.1:3000/${GITHUB_REPOSITORY}.git"
