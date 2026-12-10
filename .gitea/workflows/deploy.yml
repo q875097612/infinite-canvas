@@ -1,0 +1,59 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    container:
+      # job 容器跑在宿主网络里：用宿主 docker 构建并重建 app 容器，
+      # 部署目录按宿主原路径挂载，保证 compose 的 build context 路径一致。
+      options: >-
+        --volume /var/run/docker.sock:/var/run/docker.sock
+        --volume /usr/bin/docker:/usr/local/bin/docker:ro
+        --volume /usr/libexec/docker/cli-plugins:/usr/local/libexec/docker/cli-plugins:ro
+        --volume /vol1/docker/infinite-canvas:/vol1/docker/infinite-canvas
+        --volume /vol1/1000/docker/gitea-runner/npm-cache:/root/.npm
+    steps:
+      - name: Checkout
+        run: |
+          set -e
+          git config --global --add safe.directory '*'
+          git init -q .
+          git remote add origin "http://oauth2:${GITHUB_TOKEN}@127.0.0.1:3000/${GITHUB_REPOSITORY}.git"
+          git fetch --depth 1 origin main
+          git checkout -q FETCH_HEAD
+          git log -1 --oneline
+
+      - name: Install
+        env:
+          COREPACK_NPM_REGISTRY: https://registry.npmmirror.com
+        run: |
+          set -e
+          npm config set registry https://registry.npmmirror.com
+          corepack enable
+          corepack prepare pnpm@12.6.0 --activate
+          pnpm config set registry https://registry.npmmirror.com
+          pnpm install --frozen-lockfile
+
+      - name: Build
+        run: |
+          set -e
+          cd apps/cli
+          ./node_modules/.bin/vite build --config ui/vite.config.ts
+          node build.mjs
+
+      - name: Deploy
+        run: |
+          set -e
+          cd /vol1/docker/infinite-canvas
+          rm -rf app/dist.ci-new app/dist.ci-old
+          mkdir -p app/dist.ci-new
+          cp -a "$GITHUB_WORKSPACE/apps/cli/dist/." app/dist.ci-new/
+          [ -d app/dist ] && mv app/dist app/dist.ci-old
+          mv app/dist.ci-new app/dist
+          docker compose up -d --build --force-recreate app
+          docker ps --filter name=infinite-canvas-app --format '{{.Status}}'
