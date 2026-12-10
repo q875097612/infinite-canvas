@@ -11,12 +11,11 @@ jobs:
     container:
       # job 容器跑在宿主网络里：用宿主 docker 构建并重建 app 容器，
       # 部署目录按宿主原路径挂载，保证 compose 的 build context 路径一致。
+      # docker.sock 由 runner 自动注入，这里不要再挂一次（会报 Duplicate mount point）。
       options: >-
-        --volume /var/run/docker.sock:/var/run/docker.sock
         --volume /usr/bin/docker:/usr/local/bin/docker:ro
         --volume /usr/libexec/docker/cli-plugins:/usr/local/libexec/docker/cli-plugins:ro
         --volume /vol1/docker/infinite-canvas:/vol1/docker/infinite-canvas
-        --volume /vol1/1000/docker/gitea-runner/npm-cache:/root/.npm
     steps:
       - name: Checkout
         run: |
