@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { createSettingsWriter } from "@workbench/utils/settings-writer";
 import { channels } from "@workbench/services/channels/runtime";
 import { defaultCallScriptId } from "@workbench/lib/model-utils";
+import { dedupeChannels } from "@workbench/lib/channel-dedupe";
 import { defaultGenerationOptions, normalizeGenerationOptions, type GenerationOptions } from "@workbench/lib/generation-options";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { listCallScripts } from "./use-call-script-store";
@@ -342,18 +343,10 @@ export function replaceChannelLocally(channel: ModelChannel) {
 }
 
 /**
- * 同一个 id 只留一条：系统渠道优先。
- * 迁移时系统渠道是从旧的私有渠道复制来的，旧记录里可能还留着同 id 的副本，
- * 两条 id 相同会让 React 复用同一个 key、选中状态一起亮，也容易把系统渠道当成自有渠道（不计费）。
+ * 同一个 id 只留一条：系统渠道优先（实现见 lib/channel-dedupe）。
+ * 迁移遗留的同 id 副本会让 React 复用同一个 key、选中状态一起亮。
  */
-export function dedupeChannels(list: ModelChannel[]): ModelChannel[] {
-    const byId = new Map<string, ModelChannel>();
-    for (const channel of list) {
-        const existing = byId.get(channel.id);
-        if (!existing || channel.source === "system") byId.set(channel.id, channel);
-    }
-    return [...byId.values()];
-}
+export { dedupeChannels };
 
 export function updateChannels(value: ModelChannel[]) {
     const next = dedupeChannels(value).map(createModelChannel);
