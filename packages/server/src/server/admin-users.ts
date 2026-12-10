@@ -1,4 +1,5 @@
 import express, { type Express, type Request, type Response } from "express";
+import type { DatabaseSync } from "node:sqlite";
 
 import { hashPasswordAsync } from "./auth.js";
 import { isValidUsername, type StoredUser, type UserRepository } from "./users.js";
@@ -9,13 +10,14 @@ type CreditAccess = { available(): number; grant(amount: number, reason: string,
  * 管理员用户管理：列表、建号、充值、重置密码、禁用与配额。
  * 没有邮箱体系，重置密码就是直接设新密码并把 tokenVersion +1（旧会话立刻失效）。
  */
-export function mountAdminUsers(app: Express, options: { users: UserRepository; creditsFor: (userId: string) => CreditAccess | undefined; actorOf: (req: Request) => StoredUser | undefined }) {
+export function mountAdminUsers(app: Express, options: { users: UserRepository; creditsFor: (userId: string) => CreditAccess | undefined; actorOf: (req: Request) => StoredUser | undefined; database?: DatabaseSync }) {
     const requireAdmin = (req: Request, res: Response): StoredUser | null => {
         const actor = options.actorOf(req);
         if (!actor) { res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } }); return null; }
         if (actor.role !== "admin") { res.status(403).json({ ok: false, error: { code: "FORBIDDEN", message: "只有管理员可以管理用户。" } }); return null; }
         return actor;
     };
+    const usedOf = options.database?.prepare("select bytes from usage where owner_id = ?");
     const view = (user: StoredUser) => ({
         id: user.id,
         username: user.username,
@@ -25,6 +27,7 @@ export function mountAdminUsers(app: Express, options: { users: UserRepository; 
         quotaBytes: user.quotaBytes,
         balance: user.balance,
         available: options.creditsFor(user.id)?.available() ?? user.balance,
+        usedBytes: usedOf ? (usedOf.get(user.id) as { bytes: number } | undefined)?.bytes ?? 0 : 0,
     });
 
     app.get("/api/admin/users", (req: Request, res: Response) => {

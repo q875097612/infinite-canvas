@@ -87,3 +87,28 @@ test("/api/credits 返回余额、占用、进行中任务与今日轮次", asyn
     assert.deepEqual(body.credits, { balance: 10, reserved: 3, available: 7, running: 1 });
     assert.deepEqual(body.agent, { used: 1, limit: 200 });
 });
+
+test("/api/credits/ledger 返回最近流水与磁盘用量", async (t) => {
+    const { withCookie, db, user } = await fixture(t, 200);
+    const credits = createCreditService(db, user.id);
+    credits.grant(10, "signup_bonus");
+    credits.grant(-2, "model_call", "t1", "task:t1");
+    const now = new Date().toISOString();
+    db.prepare("insert into usage (owner_id, bytes, updated_at) values (?, ?, ?) on conflict(owner_id) do update set bytes = excluded.bytes").run(user.id, 2048, now);
+
+    const response = await withCookie("/api/credits/ledger?limit=10");
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { items: { delta: number; reason: string; balanceAfter: number }[]; usage: { bytes: number; quotaBytes: number | null } };
+    assert.equal(body.items.length, 2);
+    assert.deepEqual(body.items.map((item) => [item.delta, item.reason]).sort((a, b) => a[0] - b[0]), [[-2, "model_call"], [10, "signup_bonus"]]);
+    assert.deepEqual(body.usage, { bytes: 2048, quotaBytes: null });
+});
+
+test("/api/credits/ledger 只返回自己的流水", async (t) => {
+    const { withCookie, db, user } = await fixture(t, 200);
+    const other = createUserRepository(db).create({ username: "otheruser", passwordHash: "x" })!;
+    createCreditService(db, other.id).grant(99, "admin_grant");
+    createCreditService(db, user.id).grant(5, "signup_bonus");
+    const body = (await (await withCookie("/api/credits/ledger")).json()) as { items: { delta: number }[] };
+    assert.deepEqual(body.items.map((item) => item.delta), [5]);
+});

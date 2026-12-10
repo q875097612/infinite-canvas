@@ -22,7 +22,7 @@ async function fixture(t: TestContext, actorRole: "admin" | "user" = "admin") {
     const actor = users.create({ username: "actor", passwordHash: "scrypt$salt$hash", role: actorRole })!;
     const creditsFor = (id: string) => createCreditService(db, id);
     const app = express();
-    mountAdminUsers(app, { users, creditsFor, actorOf: () => actor });
+    mountAdminUsers(app, { users, creditsFor, actorOf: () => actor, database: db });
     const server: Server = app.listen(0, "127.0.0.1");
     await once(server, "listening");
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -31,7 +31,7 @@ async function fixture(t: TestContext, actorRole: "admin" | "user" = "admin") {
         const response = await fetch(base + pathname, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
         return { status: response.status, body: await response.json().catch(() => null) };
     };
-    return { call, users, creditsFor, admin, member, actor };
+    return { call, users, creditsFor, admin, member, actor, db };
 }
 
 test("管理员可以列出用户与余额", async (t) => {
@@ -77,4 +77,12 @@ test("普通用户访问管理接口一律 403", async (t) => {
     const { call } = await fixture(t, "user");
     assert.equal((await call("GET", "/api/admin/users")).status, 403);
     assert.equal((await call("POST", "/api/admin/users", { username: "newbie", password: "newbie-pass" })).status, 403);
+});
+
+test("列表返回每个用户的磁盘已用量", async (t) => {
+    const { call, db, member } = await fixture(t);
+    db.prepare("insert into usage (owner_id, bytes, updated_at) values (?, ?, ?)").run(member.id, 4096, new Date().toISOString());
+    const result = await call("GET", "/api/admin/users");
+    const items = (result.body as { items: { id: string; usedBytes: number }[] }).items;
+    assert.equal(items.find((item) => item.id === member.id)?.usedBytes, 4096);
 });

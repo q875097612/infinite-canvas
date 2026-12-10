@@ -9,6 +9,7 @@ export type AdminUser = {
     quotaBytes: number | null;
     balance: number;
     available: number;
+    usedBytes: number;
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

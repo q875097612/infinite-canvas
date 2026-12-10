@@ -1,4 +1,4 @@
-import { Bot, CircleAlert, Download, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Upload, Users, X } from "lucide-react";
+import { Bot, CircleAlert, Download, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Upload, Users, Wallet, X } from "lucide-react";
 import { Dialog, Tabs } from "radix-ui";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import { exportAppConfig, importAppConfig } from "@workbench/services/config-fil
 import { workspaceConfigWrites } from "@workbench/stores/use-workspace-config-store";
 import { getModelConfigIssue, modelOptionLabel, useConfigStore, channelWrites } from "@workbench/stores/use-config-store";
 import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-script-store";
+import { ConfigAccount } from "./config-account";
 import { ConfigAppearance } from "./config-appearance";
 import { ConfigChannels } from "./config-channels";
 import { ConfigExternalAgent } from "./config-external-agent";
@@ -28,6 +29,7 @@ import styles from "./app-config-modal.module.css";
 
 type SettingsTab = { id: string; title: string; icon: ReactNode; page?: boolean; hidden?: boolean; Content: (props: { signal: AbortSignal }) => ReactNode };
 const allTabs: SettingsTab[] = [
+    { id: "builtin:account", title: "账户", icon: <Wallet className="size-[18px]" />, Content: ConfigAccount },
     { id: "builtin:channels", title: "渠道", icon: <SlidersHorizontal className="size-[18px]" />, page: true, Content: ConfigChannels },
     { id: "builtin:external-agent", title: "Agent配置", icon: <Bot className="size-[18px]" />, Content: ConfigExternalAgent },
     { id: "builtin:plugins", title: "插件", icon: <Puzzle className="size-[18px]" />, page: true, Content: ConfigPlugins },
@@ -50,7 +52,10 @@ function AppConfigPanel() {
     usePluginStore((state) => state.revision);
     const appearanceEmpty = !pluginRegistry.query(themes, applicationBinding).length && !pluginRegistry.query(layouts, applicationBinding).length;
     const isAdmin = useAuthStore((state) => state.user?.role === "admin");
-    const appTabs = allTabs.filter((tab) => tab.id !== "builtin:appearance" || !appearanceEmpty).filter((tab) => tab.id !== "builtin:users" || isAdmin);
+    const signedIn = useAuthStore((state) => Boolean(state.user));
+    const appTabs = allTabs.filter((tab) => tab.id !== "builtin:appearance" || !appearanceEmpty)
+        .filter((tab) => tab.id !== "builtin:users" || isAdmin)
+        .filter((tab) => tab.id !== "builtin:account" || signedIn);
     const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {

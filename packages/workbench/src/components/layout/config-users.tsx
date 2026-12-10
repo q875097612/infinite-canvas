@@ -17,6 +17,12 @@ function quotaLabel(bytes: number | null) {
     return bytes === null ? "不限" : `${Number((bytes / GB).toFixed(1))} GB`;
 }
 
+function usedLabel(bytes: number) {
+    if (bytes >= GB) return `${Number((bytes / GB).toFixed(2))} GB`;
+    if (bytes >= 1024 ** 2) return `${Number((bytes / 1024 ** 2).toFixed(1))} MB`;
+    return `${Math.round(bytes / 1024)} KB`;
+}
+
 /** 管理员用户管理：充值、重置密码、禁用与配额。普通用户看不到这个页签。 */
 export function ConfigUsers() {
     const [items, setItems] = useState<AdminUser[] | null>(null);
@@ -59,7 +65,7 @@ export function ConfigUsers() {
                         <span className="mx-1.5 opacity-40">·</span>
                         {user.disabled ? <span className="text-destructive">已禁用</span> : `可用 ${user.available} 积分`}
                         <span className="mx-1.5 opacity-40">·</span>
-                        配额 {quotaLabel(user.quotaBytes)}
+                        {usedLabel(user.usedBytes)} / {quotaLabel(user.quotaBytes)}
                     </p>
                 </div>
                 <UserActions user={user} self={user.id === selfId} onUpdated={apply} onError={fail} />

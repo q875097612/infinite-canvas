@@ -21,3 +21,13 @@ export async function fetchPricing(): Promise<Record<string, number>> {
     }
     return result;
 }
+
+export type LedgerItem = { id: string; delta: number; reason: string; refId: string | null; balanceAfter: number; createdAt: string };
+export type UsageSnapshot = { bytes: number; quotaBytes: number | null };
+
+export async function fetchLedger(limit = 50): Promise<{ items: LedgerItem[]; usage: UsageSnapshot | null }> {
+    const response = await fetch(`/api/credits/ledger?limit=${limit}`, { credentials: "same-origin", headers: { accept: "application/json" } });
+    if (!response.ok) throw new Error("积分明细暂时无法读取。");
+    const data = (await response.json().catch(() => null)) as { items?: LedgerItem[]; usage?: UsageSnapshot | null } | null;
+    return { items: Array.isArray(data?.items) ? data.items : [], usage: data?.usage ?? null };
+}

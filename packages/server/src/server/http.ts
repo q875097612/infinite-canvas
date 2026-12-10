@@ -189,8 +189,23 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
                 agent: options?.database ? agentUsageOf(current.id) : null,
             });
         });
+        // 积分流水与磁盘用量：账户页签用，用户只看自己的。
+        app.get("/api/credits/ledger", (req: Request, res: Response) => {
+            const current = (req as AuthedRequest).user;
+            if (!current) return void res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } });
+            if (!options?.database) return void res.json({ ok: true, items: [], usage: null });
+            const requested = Number(req.query.limit);
+            const limit = Number.isFinite(requested) ? Math.min(200, Math.max(1, Math.floor(requested))) : 50;
+            const rows = options.database.prepare("select id, delta, reason, ref_id, balance_after, created_at from credit_ledger where user_id = ? order by created_at desc limit ?").all(current.id, limit) as { id: string; delta: number; reason: string; ref_id: string | null; balance_after: number; created_at: string }[];
+            const used = (options.database.prepare("select bytes from usage where owner_id = ?").get(current.id) as { bytes: number } | undefined)?.bytes ?? 0;
+            res.json({
+                ok: true,
+                items: rows.map((row) => ({ id: row.id, delta: row.delta, reason: row.reason, refId: row.ref_id, balanceAfter: row.balance_after, createdAt: row.created_at })),
+                usage: { bytes: used, quotaBytes: current.quotaBytes },
+            });
+        });
         if (options?.database) mountPricing(app, options.database, (req) => (req as AuthedRequest).user);
-        if (options?.creditsFor) mountAdminUsers(app, { users: users!, creditsFor: options.creditsFor, actorOf: (req) => (req as AuthedRequest).user });
+        if (options?.creditsFor) mountAdminUsers(app, { users: users!, creditsFor: options.creditsFor, actorOf: (req) => (req as AuthedRequest).user, database: options.database });
         // 分享：需要数据库、按用户读取画布，以及会话签名密钥来做验证码放行票据。
         if (options?.database && options.storageFor) {
             mountShares(app, {
