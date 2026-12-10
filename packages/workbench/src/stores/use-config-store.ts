@@ -342,6 +342,11 @@ export function replaceChannelLocally(channel: ModelChannel) {
     useConfigStore.setState((state) => ({ config: withChannels(state.config, state.config.channels.map((item) => item.id === channel.id ? channel : item)) }));
 }
 
+/** 同样的道理，删系统渠道也只能改本地再交给管理接口写回。 */
+export function removeChannelLocally(id: string) {
+    useConfigStore.setState((state) => ({ config: withChannels(state.config, state.config.channels.filter((item) => item.id !== id)) }));
+}
+
 /**
  * 同一个 id 只留一条：系统渠道优先（实现见 lib/channel-dedupe）。
  * 迁移遗留的同 id 副本会让 React 复用同一个 key、选中状态一起亮。

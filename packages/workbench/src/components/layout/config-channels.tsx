@@ -2,13 +2,13 @@ import { useEffect } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { ExternalLink, Lock, Plus, Trash2 } from "lucide-react";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { toast } from "sonner";
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import { channelSponsors, type ChannelSponsor } from "@workbench/constant/channel-sponsors";
 import { modelCapabilityLabels } from "@workbench/constant/labels";
 import { ModelIcon } from "@workbench/components/model-icon";
-import { createModelChannel, createModelGroup, normalizeChannelModels, replaceChannelLocally, setSystemChannels, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
+import { createModelChannel, createModelGroup, normalizeChannelModels, removeChannelLocally, replaceChannelLocally, setSystemChannels, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
 import { fetchSystemChannels, saveSystemChannels } from "@workbench/services/api/system-channels";
 import { useAuthStore } from "@workbench/stores/use-auth-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -21,12 +21,18 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
     const config = useConfigStore((state) => state.config);
     const requestedSelection = useConfigStore((state) => state.configSelection);
     const channels = config.channels;
-    const selectedChannel = channels.find((channel) => channel.id === requestedSelection.channelId) ?? channels[0];
+    // 系统渠道归管理员维护：普通用户只在设置里看到自己的渠道，
+    // 系统渠道的模型仍然可用（config.channels 里保留），只是不在这里列出来。
+    const isAdmin = useAuthStore((state) => state.user?.role === "admin");
+    const ownChannels = channels.filter((channel) => channel.source !== "system");
+    const systemChannels = channels.filter((channel) => channel.source === "system");
+    const selectedChannel = channels.find((channel) => channel.id === requestedSelection.channelId && (isAdmin || channel.source !== "system"))
+        ?? ownChannels[0]
+        ?? (isAdmin ? systemChannels[0] : undefined);
     const groupId = selectedChannel?.groups.find((group) => group.id === requestedSelection.groupId)?.id ?? selectedChannel?.groups[0]?.id;
     // 只有当前渠道真正有了模型才切到分组与模型列表；名称、地址、密钥的变化都留在赞助商视图。
     const newChannel = Boolean(selectedChannel && !selectedChannel.groups.some((group) => group.models.length));
     // 系统渠道普通用户只读；管理员可以直接改，保存走管理接口。
-    const isAdmin = useAuthStore((state) => state.user?.role === "admin");
     const readOnly = selectedChannel?.source === "system" && !isAdmin;
     const saveChannels = (next: ModelChannel[]) => {
         if (signal.aborted) return;
@@ -61,11 +67,21 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
     };
     const addChannel = () => {
         // 序号按已占用的名称往后顺延，避免删过渠道后出现两个「渠道 2」。
-        const used = new Set(channels.map((channel) => channel.name));
-        let index = channels.length + 1;
+        const used = new Set(ownChannels.map((channel) => channel.name));
+        let index = ownChannels.length + 1;
         while (used.has(`渠道 ${index}`)) index += 1;
         const channel = createModelChannel({ name: `渠道 ${index}` });
         saveChannels([...channels, channel]);
+        useConfigStore.setState({ configSelection: { tab: "builtin:channels", channelId: channel.id, groupId: channel.groups[0]?.id } });
+    };
+    // 系统渠道只有管理员能建：先落到本地列表，再整份写回 shared/channels.json。
+    const addSystemChannel = () => {
+        const used = new Set(systemChannels.map((channel) => channel.name));
+        let index = systemChannels.length + 1;
+        while (used.has(`系统渠道 ${index}`)) index += 1;
+        const channel = { ...createModelChannel({ name: `系统渠道 ${index}` }), source: "system" as const };
+        replaceChannelLocally(channel);
+        persistSystemChannels();
         useConfigStore.setState({ configSelection: { tab: "builtin:channels", channelId: channel.id, groupId: channel.groups[0]?.id } });
     };
     const applySponsor = (sponsor: ChannelSponsor) => {
@@ -80,11 +96,14 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
         useConfigStore.setState({ configSelection: { tab: "builtin:channels", channelId: channel.id, groupId: group.id } });
     };
     const deleteChannel = (id: string) => {
-        if (channels.length <= 1 && channels.some((channel) => channel.id === id)) {
-            toast.warning("至少保留一个渠道", workbenchMessageOptions.warning);
-            return;
+        const target = channels.find((channel) => channel.id === id);
+        if (!target) return;
+        if (target.source === "system") {
+            removeChannelLocally(id);
+            persistSystemChannels();
+        } else {
+            saveChannels(channels.filter((channel) => channel.id !== id));
         }
-        saveChannels(channels.filter((channel) => channel.id !== id));
         if (selectedChannel?.id === id) useConfigStore.setState({ configSelection: { tab: "builtin:channels" } });
     };
     const deleteGroup = (channel: ModelChannel, id: string) => {
@@ -100,23 +119,29 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
             <div className="mb-2 flex items-center justify-between text-xs"><span>渠道</span><Button type="button" variant="ghost" size="xs" aria-label="新增渠道" className="w-6 px-0!" onClick={addChannel}><Plus aria-hidden className="size-3.5" /></Button></div>
             <div className="flex items-center gap-2">
                 <Select value={selectedChannel?.id} onValueChange={chooseChannel}>
-                    <SelectTrigger aria-label="选择渠道" className={styles.channelSelect}><SelectValue placeholder="选择渠道" /></SelectTrigger>
-                    <SelectContent>{channels.map((channel) => <SelectItem key={channel.id} value={channel.id}>{channel.name}</SelectItem>)}</SelectContent>
+                    <SelectTrigger aria-label="选择渠道" className={styles.channelSelect}><SelectValue placeholder={ownChannels.length ? "选择渠道" : "还没有自己的渠道"} /></SelectTrigger>
+                    <SelectContent>
+                        <SelectGroup>
+                            <SelectLabel>我的渠道</SelectLabel>
+                            {ownChannels.map((channel) => <SelectItem key={channel.id} value={channel.id}>{channel.name}</SelectItem>)}
+                        </SelectGroup>
+                        {isAdmin && systemChannels.length ? <SelectGroup>
+                            <SelectLabel>系统渠道</SelectLabel>
+                            {systemChannels.map((channel) => <SelectItem key={channel.id} value={channel.id}>{channel.name}</SelectItem>)}
+                        </SelectGroup> : null}
+                    </SelectContent>
                 </Select>
                 {selectedChannel && !readOnly && <RemoveNavigationItem key={selectedChannel.id} title="删除渠道" label={`删除渠道 ${selectedChannel.name}`} question={`删除渠道「${selectedChannel.name}」及全部分组？`} onConfirm={() => deleteChannel(selectedChannel.id)} />}
             </div>
         </div>
         <div className="flex min-h-0 flex-1">
             <div data-channel-navigation className="settings-network generation-workspace-controls hidden w-44 shrink-0 flex-col border-r border-(--channel-line) lg:flex">
-                <div className="flex h-14 shrink-0 items-center justify-between px-4"><h2 className="m-0 text-sm font-semibold">渠道</h2><Button type="button" variant="ghost" size="xs" className="w-6 px-0!" aria-label="新增渠道" title="新增渠道" onClick={addChannel}><Plus aria-hidden className="size-4" /></Button></div>
-                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-2 pb-3">
-                    {channels.map((channel) => <div key={channel.id} className={styles.channelOption} data-active={selectedChannel?.id === channel.id}>
-                        <button type="button" className={`${styles.channelName} cursor-pointer py-2 text-left text-sm font-medium`} aria-current={selectedChannel?.id === channel.id} title={channel.name} onClick={() => chooseChannel(channel.id)}>
-                            {channel.name}
-                            {channel.source === "system" ? <Lock aria-hidden className="ml-1 inline size-3 align-[-1px] opacity-50" /> : null}
-                        </button>
-                        {channel.source !== "system" ? <RemoveNavigationItem compact title="删除渠道" label={`删除渠道 ${channel.name}`} question={`删除渠道「${channel.name}」及全部分组？`} onConfirm={() => deleteChannel(channel.id)} /> : null}
-                    </div>)}
+                <div className="flex h-14 shrink-0 items-center justify-between px-4"><h2 className="m-0 text-sm font-semibold">渠道</h2></div>
+                <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-2 pb-3">
+                    <ChannelListSection title="我的渠道" addLabel="新增渠道" empty="点 + 新建自己的渠道" channels={ownChannels}
+                        selectedId={selectedChannel?.id} onSelect={chooseChannel} onDelete={deleteChannel} onAdd={addChannel} />
+                    {isAdmin ? <ChannelListSection title="系统渠道" addLabel="新增系统渠道" empty="还没有系统渠道" channels={systemChannels}
+                        selectedId={selectedChannel?.id} onSelect={chooseChannel} onDelete={deleteChannel} onAdd={addSystemChannel} /> : null}
                 </div>
             </div>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -153,13 +178,37 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
                         {selectedChannel ? readOnly ? <ReadOnlyModels channel={selectedChannel} groupId={groupId} /> : <ChannelEditorPanel key={`${selectedChannel.id}:${groupId ?? ""}`} channel={selectedChannel} groupId={groupId} onChange={updateChannel} newChannel={newChannel}
                             sponsors={newChannel ? <ChannelSponsorPicker onPick={applySponsor} /> : undefined} /> : <div className="flex h-full flex-col">
                             <h2 className="m-0 flex h-14 shrink-0 items-center border-b border-(--channel-line) px-4 text-sm font-semibold">模型</h2>
-                            <div className="flex flex-1 items-center justify-center px-6 text-sm text-muted-foreground">选择渠道和分组，管理模型及调用方式。</div>
+                            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm text-muted-foreground">
+                                <span>{isAdmin ? "还没有自己的渠道；系统渠道在左边单独维护。" : "还没有自己的渠道，系统渠道的模型可以直接在创作页选择。"}</span>
+                                <Button type="button" variant="outline" size="xs" onClick={addChannel}><Plus aria-hidden className="size-3.5" />新建渠道</Button>
+                            </div>
                         </div>}
                     </div>
                 </div>
             </div>
         </div>
     </div>;
+}
+
+/** 左栏的一段渠道：我的渠道 / 系统渠道。管理员两段都看得到，普通用户只有前者。 */
+function ChannelListSection({ title, addLabel, empty, channels, selectedId, onSelect, onDelete, onAdd }: {
+    title: string; addLabel: string; empty: string; channels: ModelChannel[];
+    selectedId?: string; onSelect: (id: string) => void; onDelete: (id: string) => void; onAdd: () => void;
+}) {
+    return <section className="flex flex-col gap-1">
+        <div className="flex h-8 shrink-0 items-center justify-between px-2">
+            <h3 className="m-0 text-xs font-normal text-(--channel-secondary)">{title}</h3>
+            <Button type="button" variant="ghost" size="xs" className="w-6 px-0!" aria-label={addLabel} title={addLabel} onClick={onAdd}><Plus aria-hidden className="size-4" /></Button>
+        </div>
+        {channels.map((channel) => <div key={channel.id} className={styles.channelOption} data-active={selectedId === channel.id}>
+            <button type="button" className={`${styles.channelName} cursor-pointer py-2 text-left text-sm font-medium`} aria-current={selectedId === channel.id} title={channel.name} onClick={() => onSelect(channel.id)}>
+                {channel.name}
+                {channel.source === "system" ? <Lock aria-hidden className="ml-1 inline size-3 align-[-1px] opacity-50" /> : null}
+            </button>
+            <RemoveNavigationItem compact title="删除渠道" label={`删除渠道 ${channel.name}`} question={`删除渠道「${channel.name}」及全部分组？`} onConfirm={() => onDelete(channel.id)} />
+        </div>)}
+        {!channels.length ? <p className="m-0 px-2 pb-1 text-xs text-muted-foreground">{empty}</p> : null}
+    </section>;
 }
 
 function ReadOnlyModels({ channel, groupId }: { channel: ModelChannel; groupId?: string }) {
