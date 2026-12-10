@@ -24,6 +24,12 @@ export async function listUsers(): Promise<AdminUser[]> {
     return Array.isArray(data.items) ? data.items : [];
 }
 
+/** 管理员建号：密码是临时密码，对方首次登录会被要求改掉。 */
+export async function createUser(input: { username: string; password: string; role: "user" | "admin" }): Promise<AdminUser> {
+    const data = await request<{ user: AdminUser }>("/api/admin/users", { method: "POST", body: JSON.stringify(input) });
+    return data.user;
+}
+
 export async function grantCredits(id: string, amount: number): Promise<{ balance: number; available: number }> {
     return request<{ balance: number; available: number }>(`/api/admin/users/${encodeURIComponent(id)}/grant`, { method: "POST", body: JSON.stringify({ amount }) });
 }
