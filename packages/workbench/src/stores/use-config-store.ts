@@ -348,6 +348,11 @@ export function removeChannelLocally(id: string) {
     useConfigStore.setState((state) => ({ config: withChannels(state.config, state.config.channels.filter((item) => item.id !== id)) }));
 }
 
+/** 新增的系统渠道只进本地列表，再整份写回管理接口。 */
+export function appendChannelLocally(channel: ModelChannel) {
+    useConfigStore.setState((state) => ({ config: withChannels(state.config, [...state.config.channels, channel]) }));
+}
+
 /**
  * 同一个 id 只留一条：系统渠道优先（实现见 lib/channel-dedupe）。
  * 迁移遗留的同 id 副本会让 React 复用同一个 key、选中状态一起亮。

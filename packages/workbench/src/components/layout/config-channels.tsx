@@ -1,14 +1,14 @@
 import { useEffect } from "react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
-import { ExternalLink, Lock, Plus, Trash2 } from "lucide-react";
+import { ExternalLink, Plus, Trash2 } from "lucide-react";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { toast } from "sonner";
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import { channelSponsors, type ChannelSponsor } from "@workbench/constant/channel-sponsors";
 import { modelCapabilityLabels } from "@workbench/constant/labels";
 import { ModelIcon } from "@workbench/components/model-icon";
-import { createModelChannel, createModelGroup, normalizeChannelModels, removeChannelLocally, replaceChannelLocally, setSystemChannels, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
+import { createModelChannel, createModelGroup, normalizeChannelModels, appendChannelLocally, removeChannelLocally, replaceChannelLocally, setSystemChannels, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
 import { fetchSystemChannels, saveSystemChannels } from "@workbench/services/api/system-channels";
 import { useAuthStore } from "@workbench/stores/use-auth-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
@@ -80,7 +80,7 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
         let index = systemChannels.length + 1;
         while (used.has(`系统渠道 ${index}`)) index += 1;
         const channel = { ...createModelChannel({ name: `系统渠道 ${index}` }), source: "system" as const };
-        replaceChannelLocally(channel);
+        appendChannelLocally(channel);
         persistSystemChannels();
         useConfigStore.setState({ configSelection: { tab: "builtin:channels", channelId: channel.id, groupId: channel.groups[0]?.id } });
     };
@@ -147,8 +147,8 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 {selectedChannel ? <div className="settings-network generation-workspace-controls shrink-0 border-b border-(--channel-line) p-4">
                     <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-                        <label className="grid min-w-0 gap-1.5 text-xs font-medium">渠道名称<Input className="settings-network-field text-sm! font-normal!" value={selectedChannel.name} disabled={readOnly} onChange={(event) => updateChannel({ ...selectedChannel, name: event.target.value })} /></label>
-                        <label className="grid min-w-0 gap-1.5 text-xs font-medium">服务地址<Input className="settings-network-field text-sm! font-normal!" value={selectedChannel.baseUrl} disabled={readOnly} onChange={(event) => updateChannel({ ...selectedChannel, baseUrl: event.target.value })} /></label>
+                        <label className="grid min-w-0 gap-1.5 text-xs font-medium">渠道名称<Input name="channel-name" autoComplete="off" className="settings-network-field text-sm! font-normal!" value={selectedChannel.name} disabled={readOnly} onChange={(event) => updateChannel({ ...selectedChannel, name: event.target.value })} /></label>
+                        <label className="grid min-w-0 gap-1.5 text-xs font-medium">服务地址<Input name="channel-base-url" autoComplete="off" className="settings-network-field text-sm! font-normal!" value={selectedChannel.baseUrl} disabled={readOnly} onChange={(event) => updateChannel({ ...selectedChannel, baseUrl: event.target.value })} /></label>
                     </div>
                 </div> : null}
                 {!newChannel ? <div data-channel-navigation className="settings-network generation-workspace-controls shrink-0 border-b border-(--channel-line) p-3 lg:hidden">
@@ -203,11 +203,12 @@ function ChannelListSection({ title, addLabel, empty, channels, selectedId, onSe
             <Button type="button" variant="ghost" size="xs" className="w-6 px-0!" aria-label={addLabel} title={addLabel} onClick={onAdd}><Plus aria-hidden className="size-4" /></Button>
         </div>
         {channels.map((channel) => <div key={channel.id} className={styles.channelOption} data-active={selectedId === channel.id}>
-            <button type="button" className={`${styles.channelName} cursor-pointer py-2 text-left text-sm font-medium`} aria-current={selectedId === channel.id} title={channel.name} onClick={() => onSelect(channel.id)}>
+            <button type="button" className={`${styles.channelName} cursor-pointer py-2 text-left text-sm font-medium`} aria-current={selectedId === channel.id} title={channel.source === "system" ? `${channel.name}（系统渠道）` : channel.name} onClick={() => onSelect(channel.id)}>
                 {channel.name}
-                {channel.source === "system" ? <Lock aria-hidden className="ml-1 inline size-3 align-[-1px] opacity-50" /> : null}
             </button>
-            <RemoveNavigationItem compact title="删除渠道" label={`删除渠道 ${channel.name}`} question={`删除渠道「${channel.name}」及全部分组？`} onConfirm={() => onDelete(channel.id)} />
+            <RemoveNavigationItem compact title="删除渠道" label={`删除渠道 ${channel.name}`}
+                question={channel.source === "system" ? `删除系统渠道「${channel.name}」？所有用户都会立即失去它。` : `删除渠道「${channel.name}」及全部分组？`}
+                onConfirm={() => onDelete(channel.id)} />
         </div>)}
         {!channels.length ? <p className="m-0 px-2 pb-1 text-xs text-muted-foreground">{empty}</p> : null}
     </section>;
