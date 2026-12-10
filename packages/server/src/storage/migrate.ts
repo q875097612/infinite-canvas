@@ -133,7 +133,7 @@ export async function migrateFsToSqlite(options: { dataDirectory: string; ownerI
             await mkdir(shared, { recursive: true, mode: 0o700 });
             await writeFile(path.join(shared, "channels.json"), JSON.stringify({ channels: channels.value }, null, 2), { mode: 0o600 });
             report.channels.system = true;
-            // 写一个空记录而不是不写：`/api/channels` 用记录是否存在决定是否补默认渠道。
+            // 明确落一条空的用户渠道记录：迁移后「我的渠道」是空的，而不是旧的整份渠道。
             await target.save("privateChannels", "channels", [], "migrate");
         }
 

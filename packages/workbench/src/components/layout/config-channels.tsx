@@ -179,7 +179,9 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
                             sponsors={newChannel ? <ChannelSponsorPicker onPick={applySponsor} /> : undefined} /> : <div className="flex h-full flex-col">
                             <h2 className="m-0 flex h-14 shrink-0 items-center border-b border-(--channel-line) px-4 text-sm font-semibold">模型</h2>
                             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-sm text-muted-foreground">
-                                <span>{isAdmin ? "还没有自己的渠道；系统渠道在左边单独维护。" : "还没有自己的渠道，系统渠道的模型可以直接在创作页选择。"}</span>
+                                <span>{systemChannels.length
+                                    ? (isAdmin ? "还没有自己的渠道；系统渠道在左边单独维护。" : "还没有自己的渠道，系统渠道的模型可以直接在创作页选择。")
+                                    : "还没有渠道，新建一个并填好服务地址和密钥就能开始生成。"}</span>
                                 <Button type="button" variant="outline" size="xs" onClick={addChannel}><Plus aria-hidden className="size-3.5" />新建渠道</Button>
                             </div>
                         </div>}

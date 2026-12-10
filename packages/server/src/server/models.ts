@@ -64,8 +64,9 @@ export function mountModels(app: Express, storageOf: (req: any) => WorkspaceStor
     });
     app.get("/api/channels", async (req, res) => {
         const saved = await storageOf(req).read<ModelChannel[]>("privateChannels", "channels");
-        // 没有任何用户渠道时返回 null，前端会写入默认渠道后再拉一次（这样系统渠道也能出现）。
-        res.json(saved?.value ? { channels: mergedChannels(saved.value, systemChannels()) } : null);
+        // 没有用户渠道时也返回合并结果（可能只有系统渠道）。
+        // 以前返回 null 让前端补一条空的「默认渠道」，新用户进来会莫名多一条没地址没密钥的渠道。
+        res.json({ channels: mergedChannels(saved?.value ?? [], systemChannels()) });
     });
     app.put("/api/channels", async (req, res) => {
         const input = z.object({ channels: channelsSchema, clientId: z.string() }).safeParse(req.body);

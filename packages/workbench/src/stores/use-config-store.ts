@@ -288,7 +288,8 @@ export const channelWrites = createSettingsWriter(async (value: ModelChannel[]) 
 export async function loadChannelConfig() {
     let saved = await channels.load();
     if (saved === null) {
-        // 首次使用：先落默认渠道，再拉一次，这样系统渠道也会一起出现。
+        // 纯前端（IndexedDB）第一次打开时没有记录，落一份默认渠道。
+        // HTTP 模式由服务端直接返回合并结果（可能只有系统渠道），不会再走这里。
         await channels.save(defaultConfig.channels);
         saved = await channels.load();
     }
