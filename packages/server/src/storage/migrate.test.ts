@@ -47,7 +47,9 @@ test("迁移：旧 auth.json 变成管理员，数据挂到该账号真实 id �
         assert.deepEqual((await target.read("plugin:demo", "config"))?.value, { enabled: true });
         assert.deepEqual(report.records, { state: 1, scripts: 1, privateChannels: 1, "plugin:demo": 1 });
         assert.equal(report.assets, 1);
-        assert.deepEqual(report.channels, { system: true, user: true });
+        assert.deepEqual(report.channels, { system: true, user: false });
+        // 旧渠道只留系统渠道一份；用户记录写空数组，避免前端又补一条默认渠道。
+        assert.deepEqual((await target.read("privateChannels", "channels"))?.value, []);
 
         const asset = await target.openAsset("images", "img-1");
         assert.ok(asset);

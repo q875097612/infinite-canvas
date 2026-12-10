@@ -341,13 +341,29 @@ export function replaceChannelLocally(channel: ModelChannel) {
     useConfigStore.setState((state) => ({ config: withChannels(state.config, state.config.channels.map((item) => item.id === channel.id ? channel : item)) }));
 }
 
+/**
+ * 同一个 id 只留一条：系统渠道优先。
+ * 迁移时系统渠道是从旧的私有渠道复制来的，旧记录里可能还留着同 id 的副本，
+ * 两条 id 相同会让 React 复用同一个 key、选中状态一起亮，也容易把系统渠道当成自有渠道（不计费）。
+ */
+export function dedupeChannels(list: ModelChannel[]): ModelChannel[] {
+    const byId = new Map<string, ModelChannel>();
+    for (const channel of list) {
+        const existing = byId.get(channel.id);
+        if (!existing || channel.source === "system") byId.set(channel.id, channel);
+    }
+    return [...byId.values()];
+}
+
 export function updateChannels(value: ModelChannel[]) {
-    value = value.map(createModelChannel);
-    useConfigStore.setState((state) => ({ config: withChannels(state.config, value) }));
-    return channelWrites.save(value);
+    const next = dedupeChannels(value).map(createModelChannel);
+    useConfigStore.setState((state) => ({ config: withChannels(state.config, next) }));
+    // 系统渠道只能走管理接口保存，混进用户记录会被当成自有渠道（不扣积分）。
+    return channelWrites.save(next.filter((channel) => channel.source !== "system"));
 }
 
 function withChannels(config: AiConfig, channels: ModelChannel[]): AiConfig {
+    channels = dedupeChannels(channels);
     const next: AiConfig = {
         ...config,
         channels,

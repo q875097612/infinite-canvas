@@ -60,7 +60,11 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
         saveChannels(useConfigStore.getState().config.channels.map((item) => item.id === channel.id ? next : item));
     };
     const addChannel = () => {
-        const channel = createModelChannel({ name: `渠道 ${channels.length + 1}` });
+        // 序号按已占用的名称往后顺延，避免删过渠道后出现两个「渠道 2」。
+        const used = new Set(channels.map((channel) => channel.name));
+        let index = channels.length + 1;
+        while (used.has(`渠道 ${index}`)) index += 1;
+        const channel = createModelChannel({ name: `渠道 ${index}` });
         saveChannels([...channels, channel]);
         useConfigStore.setState({ configSelection: { tab: "builtin:channels", channelId: channel.id, groupId: channel.groups[0]?.id } });
     };

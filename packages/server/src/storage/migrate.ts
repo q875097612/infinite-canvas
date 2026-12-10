@@ -124,15 +124,17 @@ export async function migrateFsToSqlite(options: { dataDirectory: string; ownerI
             report.plugins = true;
         }
 
-        // 5. 渠道：复制一份做系统默认，同时保留在管理员自己的记录里
+        // 5. 渠道：旧渠道整份变成系统渠道（管理员可在设置里继续编辑）。
+        //    不再往管理员自己的记录里留一份副本——同 id 的两条会让页面选中状态串在一起，
+        //    而且自建副本会被当成「用户渠道」，用系统渠道时跳过扣费。
         const channels = await source.read<ModelChannel[]>("privateChannels", "channels");
         if (channels?.value) {
             const shared = path.join(dataDirectory, "shared");
             await mkdir(shared, { recursive: true, mode: 0o700 });
             await writeFile(path.join(shared, "channels.json"), JSON.stringify({ channels: channels.value }, null, 2), { mode: 0o600 });
             report.channels.system = true;
-            target.importRecord("privateChannels", channels);
-            report.channels.user = true;
+            // 写一个空记录而不是不写：`/api/channels` 用记录是否存在决定是否补默认渠道。
+            await target.save("privateChannels", "channels", [], "migrate");
         }
 
         // 6. 用量基线：配额判断读 usage 表，迁移后按实际占用写一次，否则老用户看起来是 0。

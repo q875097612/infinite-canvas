@@ -6,7 +6,7 @@ import path from "node:path";
 
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import { FsStorage } from "../storage/fs-storage.js";
-import { findChannelGroup } from "./channels.js";
+import { findChannelGroup, mergedChannels, saveChannels } from "./channels.js";
 
 const channel = (id: string, groupId: string): ModelChannel => ({ id, name: id, baseUrl: "https://example.com/v1", groups: [{ id: groupId, name: groupId, apiKey: "k", models: [] }] });
 
@@ -40,4 +40,27 @@ test("同名分组时用户渠道优先，不会被系统渠道顶掉", async (t
 test("两边都找不到时按配置缺失处理", async (t) => {
     const storage = await fixture(t);
     await assert.rejects(findChannelGroup(storage, "g_missing", [channel("ch_sys", "g_sys")]), /MODEL_CONFIG_MISSING/);
+});
+
+test("迁移遗留的同 id 副本按系统渠道处理，不会跳过计费", async (t) => {
+    const storage = await fixture(t);
+    const legacy = channel("ch_sys", "g_sys");
+    await storage.save("privateChannels", "channels", [legacy], "test");
+    const found = await findChannelGroup(storage, "g_sys", [legacy]);
+    assert.equal(found.source, "system");
+});
+
+test("合并展示时同 id 只留系统渠道那一条", () => {
+    const merged = mergedChannels([channel("ch_sys", "g_user"), channel("ch_user", "g_user2")], [channel("ch_sys", "g_sys")]);
+    assert.deepEqual(merged.map((item) => item.id), ["ch_user", "ch_sys"]);
+    assert.equal(merged.find((item) => item.id === "ch_sys")?.source, "system");
+});
+
+test("保存用户渠道时丢弃系统渠道与重复 id", async (t) => {
+    const storage = await fixture(t);
+    const duplicate = channel("ch_user", "g_other");
+    const result = await saveChannels(storage, [{ ...channel("ch_sys", "g_sys"), source: "system" }, channel("ch_user", "g_user"), duplicate], "test");
+    assert.deepEqual(result.channels.map((item) => item.id), ["ch_user"]);
+    const stored = await storage.read<ModelChannel[]>("privateChannels", "channels");
+    assert.deepEqual(stored?.value?.map((item) => item.id), ["ch_user"]);
 });
