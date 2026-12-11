@@ -14,6 +14,7 @@ import { requestSignal } from "./request-signal.js";
 import { mountNetwork } from "./network.js";
 import { mountWorkspaceConfig } from "./workspace-config.js";
 import { mountPricing } from "./pricing.js";
+import { mountUsage } from "./usage.js";
 import { mountAdminUsers } from "./admin-users.js";
 import { mountShares } from "./shares.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -205,6 +206,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
             });
         });
         if (options?.database) mountPricing(app, options.database, (req) => (req as AuthedRequest).user);
+        if (options?.database) mountUsage(app, options.database, (req) => (req as AuthedRequest).user);
         if (options?.creditsFor) mountAdminUsers(app, { users: users!, creditsFor: options.creditsFor, actorOf: (req) => (req as AuthedRequest).user, database: options.database });
         // 分享：需要数据库、按用户读取画布，以及会话签名密钥来做验证码放行票据。
         if (options?.database && options.storageFor) {

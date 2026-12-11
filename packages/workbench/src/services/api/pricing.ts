@@ -13,7 +13,7 @@ export async function fetchPricing(): Promise<PricingItem[]> {
     }
 }
 
-/** 0 表示恢复免费（服务端会删掉这条定价）。 */
+/** 0 表示免费；服务端会照常保存一条 credits=0 的定价。 */
 export async function savePricing(model: string, credits: number): Promise<void> {
     const response = await fetch("/api/admin/pricing", {
         method: "PUT",
@@ -24,4 +24,12 @@ export async function savePricing(model: string, credits: number): Promise<void>
     if (response.ok) return;
     const data = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
     throw new Error(data?.error?.message ?? "积分单价没有保存成功。");
+}
+
+/** 清除定价：模型回到「未定价」，选择它的用户会被拒绝。 */
+export async function clearPricing(model: string): Promise<void> {
+    const response = await fetch(`/api/admin/pricing?model=${encodeURIComponent(model)}`, { method: "DELETE", credentials: "same-origin" });
+    if (response.ok) return;
+    const data = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
+    throw new Error(data?.error?.message ?? "定价没有清除成功。");
 }

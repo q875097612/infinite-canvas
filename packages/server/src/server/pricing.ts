@@ -31,9 +31,17 @@ export function mountPricing(app: Express, db: DatabaseSync, currentUser: (req: 
         const credits = Number(req.body?.credits);
         if (!model) return void res.status(400).json({ ok: false, error: { code: "INVALID_MODEL", message: "缺少模型名称。" } });
         if (!Number.isInteger(credits) || credits < 0 || credits > 100000) return void res.status(400).json({ ok: false, error: { code: "INVALID_CREDITS", message: "积分需为 0–100000 之间的整数。" } });
-        // 0 表示免费：直接删掉这行，回到"未配置"的默认状态。
-        if (credits === 0) remove.run(model);
-        else upsert.run(model, credits, new Date().toISOString());
+        // 0 就是免费可用（照常写一行 credits=0）；要下架模型用 DELETE 把定价清掉。
+        upsert.run(model, credits, new Date().toISOString());
         res.json({ ok: true, item: { model, credits } });
+    });
+
+    // 清除定价：模型回到「未定价」，选择它的用户会被拒绝（MODEL_PRICING_MISSING）。
+    app.delete("/api/admin/pricing", (req: Request, res: Response) => {
+        if (currentUser(req)?.role !== "admin") return void res.status(403).json({ ok: false, error: { code: "FORBIDDEN", message: "只有管理员可以修改积分定价。" } });
+        const model = typeof req.query.model === "string" ? req.query.model.trim() : "";
+        if (!model) return void res.status(400).json({ ok: false, error: { code: "INVALID_MODEL", message: "缺少模型名称。" } });
+        remove.run(model);
+        res.json({ ok: true, item: { model, credits: null } });
     });
 }

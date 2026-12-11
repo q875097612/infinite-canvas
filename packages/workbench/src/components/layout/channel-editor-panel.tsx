@@ -14,7 +14,7 @@ import { ModelIcon } from "@workbench/components/model-icon";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { defaultCallScriptId, detectChannelModel } from "@workbench/lib/model-utils";
 import { channels } from "@workbench/services/channels/runtime";
-import { fetchPricing, savePricing } from "@workbench/services/api/pricing";
+import { clearPricing, fetchPricing, savePricing } from "@workbench/services/api/pricing";
 import { useAuthStore } from "@workbench/stores/use-auth-store";
 import { channelWrites, createModelGroup, useConfigStore } from "@workbench/stores/use-config-store";
 import { listCallScripts, useCallScriptStore } from "@workbench/stores/use-call-script-store";
@@ -58,12 +58,25 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel, spo
     }, [isAdmin]);
 
     const commitPrice = async (model: string, raw: string) => {
-        const credits = Number(raw);
+        const text = raw.trim();
+        // 留空 = 清除定价：模型回到「未定价」，选择它的用户会被拒绝。
+        if (!text) {
+            if (prices[model] === undefined) return;
+            setPrices((current) => { const next = { ...current }; delete next[model]; return next; });
+            try {
+                await clearPricing(model);
+                toast.success(`${model} 已清除定价，选择它的用户会被拒绝`, workbenchMessageOptions.warning);
+            } catch (error) {
+                toast.error(error instanceof Error ? error.message : "定价没有清除成功。", workbenchMessageOptions.error);
+            }
+            return;
+        }
+        const credits = Number(text);
         if (!Number.isInteger(credits) || credits < 0 || credits > 100000) {
             toast.error("积分需为 0–100000 之间的整数", workbenchMessageOptions.error);
             return;
         }
-        if ((prices[model] ?? 0) === credits) return;
+        if (prices[model] === credits) return;
         setPrices((current) => ({ ...current, [model]: credits }));
         try {
             await savePricing(model, credits);
@@ -232,12 +245,14 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel, spo
                                                 <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
                                             </SettingsButton>
                                             <ChannelSegments label={`${model.name} 的用途`} options={modelCapabilities} labels={modelCapabilityLabels} value={model.capability} onChange={(capability) => updateModel({ ...model, capability, scriptId: defaultCallScriptId(model.name, capability) })} />
-                                            {isAdmin ? <label className="flex shrink-0 items-center gap-1 text-xs text-(--channel-secondary)" title="每次生成的积分单价">                                                <SettingsInput
-                                                    key={`${model.name}:${prices[model.name] ?? 0}`}
+                                            {isAdmin ? <label className="flex shrink-0 items-center gap-1 text-xs text-(--channel-secondary)" title={prices[model.name] === undefined ? "未定价：用户选择这个模型会被拒绝。填 0 表示免费可用，留空清除。" : "每次生成的积分单价；填 0 表示免费，留空清除定价"}>                                                <SettingsInput
+                                                    key={`${model.name}:${prices[model.name] ?? "none"}`}
                                                     type="number" min={0} max={100000} step={1}
-                                                    defaultValue={prices[model.name] ?? 0}
+                                                    defaultValue={prices[model.name] ?? ""}
+                                                    placeholder={prices[model.name] === undefined ? "未定价" : undefined}
                                                     aria-label={`${model.name} 的积分单价`}
-                                                    className="settings-network-field w-16 text-center text-xs! font-normal!"
+                                                    aria-invalid={prices[model.name] === undefined}
+                                                    className={`settings-network-field w-16 text-center text-xs! font-normal! ${prices[model.name] === undefined ? "text-(--channel-warning)" : ""}`}
                                                     onBlur={(event) => void commitPrice(model.name, event.currentTarget.value)}
                                                     onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur(); }}
                                                 />
