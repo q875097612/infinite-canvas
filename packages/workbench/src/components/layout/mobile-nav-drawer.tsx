@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import type { PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@workbench/components/ui/sheet";
+import { SidebarHistory } from "@workbench/components/layout/sidebar-history";
 
 export function MobileNavDrawer({ items }: { items: PluginLayoutProps["items"] }) {
     const [open, setOpen] = useState(false);
@@ -32,13 +33,16 @@ export function MobileNavDrawer({ items }: { items: PluginLayoutProps["items"] }
                 </SheetClose>
                 <SheetTitle className="text-base font-semibold text-inherit">导航</SheetTitle>
             </SheetHeader>
-            <nav aria-label="主导航" className="min-h-0 flex-1 space-y-1 overflow-y-auto p-6">
-                {items.map((item) => <SheetClose key={item.id} asChild>
-                    <Link to={item.to} aria-current={item.active ? "page" : undefined}
-                        className={cn("flex items-center gap-3 rounded-lg px-3 py-3 text-base text-inherit transition hover:bg-muted [&_svg]:size-5", item.active && "font-medium")}>
-                        {item.label}
-                    </Link>
-                </SheetClose>)}
+            <nav aria-label="主导航" className="thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6">
+                <div className="space-y-1">
+                    {items.map((item) => <SheetClose key={item.id} asChild>
+                        <Link to={item.to} aria-current={item.active ? "page" : undefined}
+                            className={cn("flex items-center gap-3 rounded-lg px-3 py-3 text-base text-inherit transition hover:bg-muted [&_svg]:size-5", item.active && "font-medium")}>
+                            {item.label}
+                        </Link>
+                    </SheetClose>)}
+                </div>
+                <SidebarHistory onNavigate={() => setOpen(false)} mobile />
             </nav>
         </SheetContent>
     </Sheet>;
