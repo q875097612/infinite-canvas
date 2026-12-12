@@ -168,6 +168,12 @@ export default function LoginPage({ onSignedIn, onBack }: { onSignedIn: (user: S
                             </button>
                         </p>
                     ) : null}
+
+                    <p className="mt-6 text-center text-xs text-stone-400 dark:text-stone-500">
+                        <a href="/terms" className="underline-offset-4 hover:underline">服务条款</a>
+                        <span className="mx-1.5 opacity-60">·</span>
+                        <a href="/privacy" className="underline-offset-4 hover:underline">隐私政策</a>
+                    </p>
                 </section>
             </main>
         </div>

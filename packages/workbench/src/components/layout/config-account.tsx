@@ -1,9 +1,15 @@
 import { useEffect, useState } from "react";
-import { Loader2, RefreshCw } from "lucide-react";
+import { Download, Loader2, RefreshCw } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
+import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
+import { Label } from "@infinite-canvas/plugin-sdk/ui/label";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 
+import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
+import { deleteAccount, exportAccountData } from "@workbench/services/api/account";
 import { fetchCredits, fetchLedger, type AgentQuota, type CreditsSnapshot, type LedgerItem, type UsageSnapshot } from "@workbench/services/api/credits";
 import { useAuthStore } from "@workbench/stores/use-auth-store";
 
@@ -38,6 +44,8 @@ export function ConfigAccount({ signal }: { signal: AbortSignal }) {
     const [loaded, setLoaded] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [refreshing, setRefreshing] = useState(false);
+    const [exporting, setExporting] = useState(false);
+    const [deleting, setDeleting] = useState(false);
 
     const load = async () => {
         setRefreshing(true);
@@ -61,6 +69,19 @@ export function ConfigAccount({ signal }: { signal: AbortSignal }) {
 
     const quota = usage?.quotaBytes ?? null;
     const ratio = usage && quota ? Math.min(1, usage.bytes / quota) : 0;
+
+    const doExport = async () => {
+        if (exporting) return;
+        setExporting(true);
+        try {
+            await exportAccountData();
+            toast.success("导出已开始下载", workbenchMessageOptions.success);
+        } catch (cause) {
+            toast.error(cause instanceof Error ? cause.message : "数据导出失败。", workbenchMessageOptions.error);
+        } finally {
+            setExporting(false);
+        }
+    };
 
     return <div className="flex min-h-0 flex-1 flex-col">
         <div className="mb-4 flex items-center justify-between gap-3">
@@ -110,8 +131,67 @@ export function ConfigAccount({ signal }: { signal: AbortSignal }) {
                             </li>)}
                         </ul> : <p className="rounded-lg border border-dashed border-(--channel-line) py-8 text-center text-sm text-(--channel-secondary)">暂无记录</p>}
                     </section>
+
+                    <section className="rounded-lg border border-(--channel-line) p-3.5">
+                        <h3 className="m-0 mb-1 text-sm font-medium">数据与账号</h3>
+                        <p className="m-0 mb-3 text-xs leading-5 text-(--channel-secondary)">导出包含画布、素材清单、渠道配置与积分流水（JSON，不含图片/视频本体）。注销会删除账号和全部数据，无法恢复。</p>
+                        <div className="flex flex-wrap gap-2">
+                            <Button type="button" variant="outline" size="xs" disabled={exporting} onClick={() => void doExport()}>
+                                {exporting ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <Download aria-hidden className="size-3.5" />}
+                                导出我的数据
+                            </Button>
+                            <Button type="button" variant="ghost" size="xs" className="text-destructive hover:text-destructive" onClick={() => setDeleting(true)}>注销账号</Button>
+                        </div>
+                    </section>
                 </div>}
+        <DeleteAccountDialog open={deleting} onOpenChange={setDeleting} username={user.username} />
     </div>;
+}
+
+function DeleteAccountDialog({ open, onOpenChange, username }: { open: boolean; onOpenChange: (open: boolean) => void; username: string }) {
+    const [password, setPassword] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => { if (!open) { setPassword(""); setError(null); } }, [open]);
+
+    const submit = async () => {
+        if (busy || !password) return;
+        setBusy(true);
+        setError(null);
+        try {
+            await deleteAccount(password);
+            // 服务端已经清掉会话 cookie，回到首页重新走登录。
+            location.assign("/");
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "账号没有删除成功。");
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+                <DialogTitle>注销账号</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3 text-sm">
+                <p className="m-0 leading-6">这会永久删除 <strong>{username}</strong> 的画布、素材、渠道配置与积分流水，<strong>无法恢复</strong>。想留一份请先导出数据。</p>
+                <div className="space-y-1.5">
+                    <Label htmlFor="delete-account-password" className="text-xs text-(--channel-secondary)">输入当前密码确认</Label>
+                    <Input id="delete-account-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} aria-invalid={error ? true : undefined} />
+                </div>
+                {error ? <p role="alert" className="m-0 text-xs leading-5 text-destructive">{error}</p> : null}
+            </div>
+            <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => onOpenChange(false)}>取消</Button>
+                <Button type="button" variant="destructive" size="sm" disabled={busy || !password} onClick={() => void submit()}>
+                    {busy ? <Loader2 aria-hidden className="animate-spin" /> : null}
+                    永久注销
+                </Button>
+            </div>
+        </DialogContent>
+    </Dialog>;
 }
 
 function Stat({ label, value, highlight }: { label: string; value: number; highlight?: boolean }) {

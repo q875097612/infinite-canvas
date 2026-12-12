@@ -158,6 +158,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             } : undefined,
             creditsFor: multiUser ? (userId) => creditsOf(userId) : undefined,
             database: multiUser ? db : undefined,
+            dataDirectory: multiUser ? options.dataDirectory : undefined,
             storageFor: multiUser ? storageOf : undefined,
             systemChannels: systemChannelsOf,
             mountExtra: multiUser ? (target) => mountAdminChannels(target, {

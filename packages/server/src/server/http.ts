@@ -17,6 +17,7 @@ import { mountPricing } from "./pricing.js";
 import { mountUsage } from "./usage.js";
 import { mountAudit, writeAudit } from "./audit.js";
 import { createRegistrationService, mountRegistration } from "./registration.js";
+import { mountAccount } from "./account.js";
 import { mountAdminUsers } from "./admin-users.js";
 import { mountShares } from "./shares.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -62,6 +63,8 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     creditsFor?: (userId: string) => CreditAccess | undefined;
     /** 积分定价库；只有多用户模式才有。 */
     database?: DatabaseSync;
+    /** 数据目录：注销账号时删除该用户的 blobs。 */
+    dataDirectory?: string;
     /** 按用户取存储：分享公开访问时以被分享者为所有者读取画布。 */
     storageFor?: (userId: string) => WorkspaceStorage;
     /** 系统渠道：所有人可用，按定价扣积分。每次调用重新取，管理员保存后立即生效。 */
@@ -223,6 +226,15 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         if (options?.database) mountUsage(app, options.database, (req) => (req as AuthedRequest).user);
         if (options?.database) mountAudit(app, options.database, (req) => (req as AuthedRequest).user);
         if (registration) mountRegistration(app, registration, (req) => (req as AuthedRequest).user);
+        if (options?.database && options.storageFor && options.dataDirectory) {
+            mountAccount(app, {
+                db: options.database,
+                dataDirectory: options.dataDirectory,
+                users: users!,
+                storageFor: options.storageFor,
+                actorOf: (req) => (req as AuthedRequest).user,
+            });
+        }
         if (options?.creditsFor) mountAdminUsers(app, { users: users!, creditsFor: options.creditsFor, actorOf: (req) => (req as AuthedRequest).user, database: options.database });
         // 分享：需要数据库、按用户读取画布，以及会话签名密钥来做验证码放行票据。
         if (options?.database && options.storageFor) {

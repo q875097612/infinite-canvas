@@ -111,6 +111,13 @@ async function boot() {
         reactRoot.render(<Frame><SharePage token={share[1]} /></Frame>);
         return;
     }
+    // 条款与隐私页同样不需要登录，登录页底部会链到这里。
+    const legal = /^\/(terms|privacy)\/?$/.exec(location.pathname);
+    if (legal) {
+        const { default: LegalPage } = await import("@infinite-canvas/workbench/pages/legal");
+        reactRoot.render(<Frame><LegalPage kind={legal[1] as "terms" | "privacy"} /></Frame>);
+        return;
+    }
     const session = await fetchMe();
     if (session.status === "signed-out") {
         showLanding();
