@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Loader2, Plus, RefreshCw } from "lucide-react";
+import { Check, Copy, Loader2, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@infinite-canvas/plugin-sdk/ui/dialog";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
@@ -10,6 +11,7 @@ import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { createUser, grantCredits, listUsers, resetPassword, updateUser, type AdminUser } from "@workbench/services/api/admin-users";
+import { createInvite, fetchRegistrationMode, listInvites, revokeInvite, setRegistrationMode, type InviteItem, type RegistrationMode } from "@workbench/services/api/registration";
 import { useAuthStore } from "@workbench/stores/use-auth-store";
 
 const GB = 1024 ** 3;
@@ -63,6 +65,7 @@ export function ConfigUsers() {
                 </Button>
             </div>
         </div>
+        <RegistrationSettings />
         {creating ? <CreateUserForm onCreated={(user) => { setCreating(false); setItems((current) => current ? [user, ...current] : [user]); }} onCancel={() => setCreating(false)} onError={fail} /> : null}
         {error ? <p className="rounded-lg border border-(--channel-line) py-8 text-center text-sm text-(--channel-secondary)">{error}</p> : !items ? <div className="flex items-center justify-center gap-2 py-10 text-sm text-(--channel-secondary)"><Loader2 aria-hidden className="size-4 animate-spin" />读取中…</div> : <div className="thin-scrollbar grid min-h-0 flex-1 content-start gap-2 overflow-auto overscroll-contain">
             {items.map((user) => <article key={user.id} className="flex items-center gap-3 rounded-lg border border-(--channel-line) px-3 py-2.5">
@@ -192,4 +195,140 @@ function CreateUserForm({ onCreated, onCancel, onError }: { onCreated: (user: Ad
         <Button type="submit" size="sm" disabled={busy || !username.trim() || password.length < 8}>{busy ? <Loader2 aria-hidden className="animate-spin" /> : null}创建</Button>
         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>取消</Button>
     </form>;
+}
+
+const modeText: Record<RegistrationMode, string> = {
+    closed: "只能由管理员建号",
+    open: "任何人都能注册",
+    invite: "需要管理员发放的邀请码",
+};
+
+/** 注册开关：关闭 / 开放 / 需要邀请码，保存在服务端。 */
+function RegistrationSettings() {
+    const [mode, setMode] = useState<RegistrationMode | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [open, setOpen] = useState(false);
+
+    useEffect(() => {
+        void fetchRegistrationMode().then(setMode).catch(() => setMode("closed"));
+    }, []);
+
+    const change = async (next: RegistrationMode) => {
+        if (busy || !mode || next === mode) return;
+        setBusy(true);
+        try {
+            await setRegistrationMode(next);
+            setMode(next);
+            toast.success(`注册已设为：${modeText[next]}`, workbenchMessageOptions.success);
+        } catch (cause) {
+            toast.error(cause instanceof Error ? cause.message : "注册模式没有保存成功。", workbenchMessageOptions.error);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return <>
+        <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-(--channel-line) px-3 py-2">
+            <span className="text-xs text-(--channel-secondary)">注册</span>
+            <Select value={mode ?? "closed"} onValueChange={(value) => void change(value as RegistrationMode)} disabled={busy || !mode}>
+                <SelectTrigger size="sm" aria-label="注册模式" className="w-28"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                    <SelectItem value="closed">关闭</SelectItem>
+                    <SelectItem value="open">开放</SelectItem>
+                    <SelectItem value="invite">邀请码</SelectItem>
+                </SelectContent>
+            </Select>
+            <span className="min-w-0 flex-1 truncate text-xs text-(--channel-secondary)">{mode ? modeText[mode] : "读取中…"}</span>
+            <Button type="button" variant="outline" size="xs" onClick={() => setOpen(true)}>邀请码</Button>
+        </div>
+        <InviteDialog open={open} onOpenChange={setOpen} />
+    </>;
+}
+
+function InviteDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+    const [items, setItems] = useState<InviteItem[] | null>(null);
+    const [note, setNote] = useState("");
+    const [maxUses, setMaxUses] = useState("1");
+    const [days, setDays] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [copied, setCopied] = useState<string | null>(null);
+
+    const load = async () => {
+        try { setItems(await listInvites()); } catch { setItems([]); }
+    };
+
+    useEffect(() => { if (open) { setItems(null); void load(); } }, [open]);
+
+    const create = async () => {
+        if (busy) return;
+        setBusy(true);
+        try {
+            await createInvite({ note: note.trim() || undefined, maxUses: Number(maxUses) || 1, expiresInDays: days.trim() ? Number(days) : undefined });
+            setNote("");
+            setMaxUses("1");
+            setDays("");
+            await load();
+            toast.success("邀请码已生成", workbenchMessageOptions.success);
+        } catch (cause) {
+            toast.error(cause instanceof Error ? cause.message : "邀请码没有生成成功。", workbenchMessageOptions.error);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const revoke = async (code: string) => {
+        if (busy) return;
+        setBusy(true);
+        try {
+            await revokeInvite(code);
+            await load();
+            toast.success("邀请码已撤销", workbenchMessageOptions.success);
+        } catch (cause) {
+            toast.error(cause instanceof Error ? cause.message : "邀请码没有撤销成功。", workbenchMessageOptions.error);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const copy = async (code: string) => {
+        try {
+            await navigator.clipboard.writeText(code);
+            setCopied(code);
+            setTimeout(() => setCopied(null), 1500);
+        } catch {
+            toast.error("复制失败，请手动选择复制。", workbenchMessageOptions.error);
+        }
+    };
+
+    return <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="sm:max-w-xl">
+            <DialogHeader>
+                <DialogTitle>邀请码</DialogTitle>
+            </DialogHeader>
+            <div className="flex flex-wrap items-end gap-2">
+                <label className="grid gap-1 text-xs text-(--channel-secondary)">备注<Input value={note} onChange={(event) => setNote(event.target.value)} placeholder="给谁用" className="h-8 w-32" /></label>
+                <label className="grid gap-1 text-xs text-(--channel-secondary)">可用次数<Input type="number" min={1} max={10000} step={1} value={maxUses} onChange={(event) => setMaxUses(event.target.value)} className="h-8 w-20" /></label>
+                <label className="grid gap-1 text-xs text-(--channel-secondary)">有效天数<Input type="number" min={1} max={365} step={1} value={days} onChange={(event) => setDays(event.target.value)} placeholder="永久" className="h-8 w-20" /></label>
+                <Button type="button" size="sm" disabled={busy} onClick={() => void create()}>
+                    {busy ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}生成
+                </Button>
+            </div>
+            <div className="thin-scrollbar max-h-64 overflow-auto overscroll-contain rounded-lg border border-(--channel-line)">
+                {!items ? <div className="flex items-center justify-center gap-2 py-6 text-sm text-(--channel-secondary)"><Loader2 aria-hidden className="size-4 animate-spin" />读取中…</div>
+                    : !items.length ? <p className="m-0 py-6 text-center text-sm text-(--channel-secondary)">还没有邀请码，先在上面生成一个。</p>
+                    : items.map((item) => <div key={item.code} className="flex items-center gap-2 border-b border-(--channel-line) px-2 py-1.5 text-xs last:border-b-0">
+                        <code className="shrink-0 font-mono text-sm tracking-wider">{item.code}</code>
+                        <Button type="button" variant="ghost" size="xs" className="w-6 px-0!" aria-label={`复制邀请码 ${item.code}`} onClick={() => void copy(item.code)}>
+                            {copied === item.code ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />}
+                        </Button>
+                        <span className="min-w-0 flex-1 truncate text-(--channel-secondary)" title={item.note ?? undefined}>{item.note ?? ""}</span>
+                        <span className="shrink-0 tabular-nums text-(--channel-secondary)">{item.used}/{item.maxUses} 次</span>
+                        <span className="w-20 shrink-0 text-right tabular-nums text-(--channel-secondary)">{item.expiresAt ? item.expiresAt.slice(0, 10) : "永久"}</span>
+                        <span className={cn("w-10 shrink-0 text-right", item.disabled || item.used >= item.maxUses ? "text-destructive" : "text-(--channel-secondary)")}>{item.disabled ? "停用" : item.used >= item.maxUses ? "用完" : "有效"}</span>
+                        {item.disabled ? null : <Button type="button" variant="ghost" size="xs" className="shrink-0 text-destructive hover:text-destructive" disabled={busy} onClick={() => void revoke(item.code)}>撤销</Button>}
+                    </div>)}
+            </div>
+            <p className="m-0 text-xs leading-5 text-(--channel-secondary)">只在「邀请码」注册模式下生效，注册一次消耗一次；撤销后立即失效。</p>
+        </DialogContent>
+    </Dialog>;
 }

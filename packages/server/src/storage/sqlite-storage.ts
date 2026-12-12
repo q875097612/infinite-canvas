@@ -139,6 +139,25 @@ create table if not exists admin_audit (
 );
 create index if not exists audit_created on admin_audit(created_at desc);
 
+create table if not exists app_settings (
+  key        text primary key,
+  value      text not null,
+  updated_at text not null
+);
+
+create table if not exists invite_codes (
+  code         text primary key,
+  note         text,
+  max_uses     integer not null default 1,
+  used         integer not null default 0,
+  expires_at   text,
+  disabled     integer not null default 0,
+  created_by   text,
+  created_at   text not null,
+  last_used_at text
+);
+create index if not exists invite_created on invite_codes(created_at desc);
+
 create table if not exists orders (
   id              text primary key,
   user_id         text not null references users(id) on delete cascade,

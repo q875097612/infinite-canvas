@@ -14,7 +14,8 @@ export type SessionUser = {
 
 export type MeResult = { status: "signed-in"; user: SessionUser } | { status: "signed-out" } | { status: "no-auth" } | { status: "unavailable" };
 
-export type AuthConfig = { registerEnabled: boolean };
+export type RegistrationMode = "closed" | "open" | "invite";
+export type AuthConfig = { registerEnabled: boolean; registrationMode: RegistrationMode; requireInvite: boolean };
 
 type AuthorizeResult = { ok: true; user: SessionUser } | { ok: false; message: string; code?: string };
 
@@ -45,19 +46,21 @@ export async function fetchMe(): Promise<MeResult> {
     }
 }
 
-/** 注册开放与否由服务端 REGISTER_ENABLED 控制，登录页据此决定是否显示注册入口。 */
+/** 注册开放与否由服务端注册模式控制（关闭/开放/邀请码），登录页据此决定显示什么。 */
 export async function fetchAuthConfig(): Promise<AuthConfig> {
+    const closed: AuthConfig = { registerEnabled: false, registrationMode: "closed", requireInvite: false };
     try {
         const response = await fetch("/api/auth/config", { credentials: "same-origin", headers: { accept: "application/json" } });
-        if (!response.ok) return { registerEnabled: false };
-        const data = (await response.json()) as { registerEnabled?: unknown };
-        return { registerEnabled: data.registerEnabled === true };
+        if (!response.ok) return closed;
+        const data = (await response.json()) as { registerEnabled?: unknown; registrationMode?: unknown; requireInvite?: unknown };
+        const mode = data.registrationMode === "open" || data.registrationMode === "invite" ? data.registrationMode : data.registerEnabled === true ? "open" : "closed";
+        return { registerEnabled: mode !== "closed", registrationMode: mode, requireInvite: mode === "invite" };
     } catch {
-        return { registerEnabled: false };
+        return closed;
     }
 }
 
-async function authorize(path: "/api/auth/login" | "/api/auth/register", credentials: { username: string; password: string }): Promise<AuthorizeResult> {
+async function authorize(path: "/api/auth/login" | "/api/auth/register", credentials: { username: string; password: string; inviteCode?: string }): Promise<AuthorizeResult> {
     try {
         const response = await fetch(path, {
             method: "POST",
@@ -88,8 +91,8 @@ export function signIn(username: string, password: string): Promise<AuthorizeRes
     return authorize("/api/auth/login", { username, password });
 }
 
-export function register(username: string, password: string): Promise<AuthorizeResult> {
-    return authorize("/api/auth/register", { username, password });
+export function register(username: string, password: string, inviteCode?: string): Promise<AuthorizeResult> {
+    return authorize("/api/auth/register", { username, password, ...(inviteCode ? { inviteCode } : {}) });
 }
 
 export async function signOut(): Promise<void> {

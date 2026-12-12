@@ -1,13 +1,15 @@
 import express, { type Express, type Request, type Response } from "express";
+import type { DatabaseSync } from "node:sqlite";
 
 import { channelsSchema, type ModelChannel } from "@infinite-canvas/shared/channels";
 import type { StoredUser } from "./users.js";
+import { writeAudit } from "./audit.js";
 
 /**
  * 系统渠道维护：管理员在设置里直接编辑，保存后写 `shared/channels.json` 并原地生效。
  * 这里返回明文密钥——只有管理员能拿到，前端编辑需要它。
  */
-export function mountAdminChannels(app: Express, options: { current: () => ModelChannel[]; save: (channels: ModelChannel[]) => Promise<void>; actorOf: (req: Request) => StoredUser | undefined }) {
+export function mountAdminChannels(app: Express, options: { current: () => ModelChannel[]; save: (channels: ModelChannel[]) => Promise<void>; actorOf: (req: Request) => StoredUser | undefined; database?: DatabaseSync }) {
     const requireAdmin = (req: Request, res: Response) => {
         const actor = options.actorOf(req);
         if (!actor) { res.status(401).json({ ok: false, error: { code: "UNAUTHORIZED", message: "请先登录。" } }); return false; }
@@ -21,6 +23,7 @@ export function mountAdminChannels(app: Express, options: { current: () => Model
     });
 
     app.put("/api/admin/system-channels", express.json({ limit: "256kb" }), async (req: Request, res: Response) => {
+        const actor = options.actorOf(req);
         if (!requireAdmin(req, res)) return;
         const parsed = channelsSchema.safeParse(req.body?.channels);
         if (!parsed.success) return void res.status(400).json({ ok: false, error: { code: "INVALID_CHANNELS", message: "渠道配置格式不正确。" } });
@@ -31,6 +34,8 @@ export function mountAdminChannels(app: Express, options: { current: () => Model
         } catch {
             return void res.status(500).json({ ok: false, error: { code: "SAVE_FAILED", message: "系统渠道没有保存成功，请检查数据目录权限。" } });
         }
+        // 只记渠道 id 与数量，密钥不进日志。
+        if (options.database && actor) writeAudit(options.database, actor.id, "channels.save", null, { channels: channels.map((channel) => channel.id) });
         res.json({ ok: true, channels });
     });
 }

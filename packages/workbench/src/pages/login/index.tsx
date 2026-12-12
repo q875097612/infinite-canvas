@@ -20,14 +20,20 @@ export default function LoginPage({ onSignedIn, onBack }: { onSignedIn: (user: S
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
     const [confirm, setConfirm] = useState("");
+    const [inviteCode, setInviteCode] = useState("");
     const [registerEnabled, setRegisterEnabled] = useState(false);
+    const [requireInvite, setRequireInvite] = useState(false);
     const [pending, setPending] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // 注册入口由服务端开关决定，关着就完全不出现在界面上。
+    // 注册入口由服务端开关决定，关着就完全不出现在界面上；邀请码模式还要多一个输入框。
     useEffect(() => {
         let alive = true;
-        void fetchAuthConfig().then((config) => { if (alive) setRegisterEnabled(config.registerEnabled); });
+        void fetchAuthConfig().then((config) => {
+            if (!alive) return;
+            setRegisterEnabled(config.registerEnabled);
+            setRequireInvite(config.requireInvite);
+        });
         return () => { alive = false; };
     }, []);
 
@@ -35,6 +41,7 @@ export default function LoginPage({ onSignedIn, onBack }: { onSignedIn: (user: S
         setMode(next);
         setPassword("");
         setConfirm("");
+        setInviteCode("");
         setError(null);
     }
 
@@ -47,17 +54,18 @@ export default function LoginPage({ onSignedIn, onBack }: { onSignedIn: (user: S
             if (!USERNAME_PATTERN.test(name)) return void setError("用户名需为 3–32 位字母、数字、下划线或连字符。");
             if (password.length < 8) return void setError("密码至少 8 位。");
             if (password !== confirm) return void setError("两次输入的密码不一致。");
+            if (requireInvite && !inviteCode.trim()) return void setError("请填写邀请码。");
         }
         setPending(true);
         setError(null);
-        const result = mode === "sign-in" ? await signIn(name, password) : await register(name, password);
+        const result = mode === "sign-in" ? await signIn(name, password) : await register(name, password, inviteCode.trim());
         setPending(false);
         if (result.ok) onSignedIn(result.user);
         else setError(result.message);
     }
 
     const signingUp = mode === "sign-up";
-    const disabled = pending || !username.trim() || !password || (signingUp && !confirm);
+    const disabled = pending || !username.trim() || !password || (signingUp && (!confirm || (requireInvite && !inviteCode.trim())));
 
     return (
         <div className="flex h-screen flex-col bg-background text-foreground">
@@ -107,6 +115,21 @@ export default function LoginPage({ onSignedIn, onBack }: { onSignedIn: (user: S
                                     onChange={(event) => setConfirm(event.target.value)}
                                     disabled={pending}
                                     aria-invalid={error ? true : undefined}
+                                />
+                            </div>
+                        ) : null}
+                        {signingUp && requireInvite ? (
+                            <div className="space-y-1.5">
+                                <Label htmlFor="access-invite" className="text-xs text-stone-500 dark:text-stone-400">邀请码</Label>
+                                <Input
+                                    id="access-invite"
+                                    autoComplete="off"
+                                    value={inviteCode}
+                                    onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
+                                    placeholder="向管理员索取"
+                                    disabled={pending}
+                                    aria-invalid={error ? true : undefined}
+                                    className="tracking-[0.2em]"
                                 />
                             </div>
                         ) : null}

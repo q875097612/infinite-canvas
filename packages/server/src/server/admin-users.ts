@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { hashPasswordAsync } from "./auth.js";
 import { isValidUsername, type StoredUser, type UserRepository } from "./users.js";
+import { writeAudit } from "./audit.js";
 
 type CreditAccess = { available(): number; grant(amount: number, reason: string, refId?: string | null, idempotencyKey?: string | null): number };
 
@@ -36,7 +37,8 @@ export function mountAdminUsers(app: Express, options: { users: UserRepository; 
     });
 
     app.post("/api/admin/users", express.json({ limit: "8kb" }), async (req: Request, res: Response) => {
-        if (!requireAdmin(req, res)) return;
+        const actor = requireAdmin(req, res);
+        if (!actor) return;
         const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
         const password = typeof req.body?.password === "string" ? req.body.password : "";
         const role = req.body?.role === "admin" ? "admin" : "user";
@@ -44,12 +46,14 @@ export function mountAdminUsers(app: Express, options: { users: UserRepository; 
         if (password.length < 8) return void res.status(400).json({ ok: false, error: { code: "WEAK_PASSWORD", message: "密码至少 8 位。" } });
         const created = options.users.create({ username, passwordHash: await hashPasswordAsync(password), role });
         if (!created) return void res.status(409).json({ ok: false, error: { code: "USERNAME_TAKEN", message: "该用户名已被占用。" } });
+        if (options.database) writeAudit(options.database, actor.id, "user.create", created.id, { username: created.username, role });
         res.json({ ok: true, user: view(created) });
     });
 
     app.post("/api/admin/users/:id/grant", express.json({ limit: "8kb" }), (req: Request, res: Response) => {
-        if (!requireAdmin(req, res)) return;
-        const target = options.users.findById(req.params.id);
+        const actor = requireAdmin(req, res);
+        if (!actor) return;
+        const target = options.users.findById(String(req.params.id));
         if (!target) return void res.status(404).json({ ok: false, error: { code: "USER_NOT_FOUND", message: "找不到这个用户。" } });
         const amount = req.body?.amount;
         // 只接受真正的整数：字符串 "10" 不当作 10，避免前端类型错误被静默接受。
@@ -59,33 +63,40 @@ export function mountAdminUsers(app: Express, options: { users: UserRepository; 
         // 扣回不能把余额扣成负数，避免出现"欠费"状态。
         if (amount < 0 && credits.available() + amount < 0) return void res.status(400).json({ ok: false, error: { code: "INSUFFICIENT_BALANCE", message: "扣减不能超过该用户的可用积分。" } });
         const balance = credits.grant(amount, "admin_grant", target.id, null);
+        if (options.database) writeAudit(options.database, actor.id, "user.grant", target.id, { amount, balance });
         res.json({ ok: true, balance, available: credits.available() });
     });
 
     app.post("/api/admin/users/:id/password", express.json({ limit: "8kb" }), async (req: Request, res: Response) => {
-        if (!requireAdmin(req, res)) return;
-        const target = options.users.findById(req.params.id);
+        const actor = requireAdmin(req, res);
+        if (!actor) return;
+        const target = options.users.findById(String(req.params.id));
         if (!target) return void res.status(404).json({ ok: false, error: { code: "USER_NOT_FOUND", message: "找不到这个用户。" } });
         const password = typeof req.body?.password === "string" ? req.body.password : "";
         if (password.length < 8) return void res.status(400).json({ ok: false, error: { code: "WEAK_PASSWORD", message: "密码至少 8 位。" } });
         options.users.setPassword(target.id, await hashPasswordAsync(password));
+        if (options.database) writeAudit(options.database, actor.id, "user.password", target.id);
         res.json({ ok: true });
     });
 
     app.patch("/api/admin/users/:id", express.json({ limit: "8kb" }), (req: Request, res: Response) => {
         const actor = requireAdmin(req, res);
         if (!actor) return;
-        const target = options.users.findById(req.params.id);
+        const target = options.users.findById(String(req.params.id));
         if (!target) return void res.status(404).json({ ok: false, error: { code: "USER_NOT_FOUND", message: "找不到这个用户。" } });
+        const detail: Record<string, unknown> = {};
         if (typeof req.body?.disabled === "boolean") {
             // 别把自己锁在门外。
             if (target.id === actor.id && req.body.disabled) return void res.status(400).json({ ok: false, error: { code: "CANNOT_DISABLE_SELF", message: "不能禁用当前登录的管理员。" } });
             options.users.setDisabled(target.id, req.body.disabled);
+            detail.disabled = req.body.disabled;
         }
         if (req.body?.quotaBytes === null || typeof req.body?.quotaBytes === "number") {
             const quota = req.body.quotaBytes === null ? null : Math.max(0, Math.round(req.body.quotaBytes));
             options.users.setQuota(target.id, quota);
+            detail.quotaBytes = quota;
         }
+        if (options.database && Object.keys(detail).length) writeAudit(options.database, actor.id, "user.update", target.id, detail);
         res.json({ ok: true, user: view(options.users.findById(target.id)!) });
     });
 }

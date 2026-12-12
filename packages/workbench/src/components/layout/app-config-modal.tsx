@@ -1,4 +1,4 @@
-import { BarChart3, Bot, CircleAlert, Download, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, Server, Settings2, SlidersHorizontal, Upload, Users, Wallet, X } from "lucide-react";
+import { BarChart3, Bot, CircleAlert, Download, HardDrive, MessageSquareText, Network, Palette, Pencil, Puzzle, ScrollText, Server, Settings2, SlidersHorizontal, Upload, Users, Wallet, X } from "lucide-react";
 import { Dialog, Tabs } from "radix-ui";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -25,6 +25,7 @@ import { ConfigPreferences } from "./config-preferences";
 import { ConfigPromptSources } from "./config-prompt-sources";
 import { ConfigUsers } from "./config-users";
 import { ConfigUsage } from "./config-usage";
+import { ConfigAudit } from "./config-audit";
 import { useAuthStore } from "@workbench/stores/use-auth-store";
 import styles from "./app-config-modal.module.css";
 
@@ -40,6 +41,7 @@ const allTabs: SettingsTab[] = [
     { id: "builtin:preferences", title: "偏好设置", icon: <Settings2 className="size-[18px]" />, Content: ConfigPreferences },
     { id: "builtin:users", title: "用户", icon: <Users className="size-[18px]" />, Content: ConfigUsers },
     { id: "builtin:usage", title: "用量", icon: <BarChart3 className="size-[18px]" />, Content: ConfigUsage },
+    { id: "builtin:audit", title: "审计", icon: <ScrollText className="size-[18px]" />, Content: ConfigAudit },
     { id: "builtin:prompt-sources", title: "提示词来源", icon: <MessageSquareText className="size-[18px]" />, Content: ConfigPromptSources },
     { id: "builtin:local-storage", title: "本地存储", icon: <HardDrive className="size-[18px]" />, Content: ConfigLocalStorage },
 ].filter((tab) => !tab.hidden);
@@ -58,6 +60,7 @@ function AppConfigPanel() {
     const appTabs = allTabs.filter((tab) => tab.id !== "builtin:appearance" || !appearanceEmpty)
         .filter((tab) => tab.id !== "builtin:users" || isAdmin)
         .filter((tab) => tab.id !== "builtin:usage" || isAdmin)
+        .filter((tab) => tab.id !== "builtin:audit" || isAdmin)
         .filter((tab) => tab.id !== "builtin:account" || signedIn);
     const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
     const activeId = current.id;

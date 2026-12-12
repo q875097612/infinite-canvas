@@ -168,6 +168,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
                     systemChannels = channels;
                 },
                 actorOf: (req) => (req as { user?: import("./server/users.js").StoredUser }).user,
+                database: db,
             }) : undefined,
             web: middleware,
             auth: options.auth,

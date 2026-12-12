@@ -15,6 +15,8 @@ import { mountNetwork } from "./network.js";
 import { mountWorkspaceConfig } from "./workspace-config.js";
 import { mountPricing } from "./pricing.js";
 import { mountUsage } from "./usage.js";
+import { mountAudit, writeAudit } from "./audit.js";
+import { createRegistrationService, mountRegistration } from "./registration.js";
 import { mountAdminUsers } from "./admin-users.js";
 import { mountShares } from "./shares.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -131,8 +133,11 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
             res.json({ ok: true, user: userView(user) });
         };
         const registerEnabled = process.env.REGISTER_ENABLED === "1";
+        // 注册模式与邀请码：默认看环境变量，管理员改过之后以数据库为准。
+        const registration = options?.database ? createRegistrationService(options.database) : null;
         app.get("/api/auth/config", (_req: Request, res: Response) => {
-            res.json({ registerEnabled });
+            const mode = registration?.mode() ?? (registerEnabled ? "open" : "closed");
+            res.json({ registerEnabled: mode !== "closed", registrationMode: mode, requireInvite: mode === "invite" });
         });
         app.post("/api/auth/login", express.json({ limit: "8kb" }), async (req: Request, res: Response) => {
             const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
@@ -145,13 +150,22 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
             signIn(res, user);
         });
         app.post("/api/auth/register", express.json({ limit: "8kb" }), async (req: Request, res: Response) => {
-            if (!registerEnabled) return void res.status(403).json({ ok: false, error: { code: "REGISTER_DISABLED", message: "当前未开放注册。" } });
+            const mode = registration?.mode() ?? (registerEnabled ? "open" : "closed");
+            if (mode === "closed") return void res.status(403).json({ ok: false, error: { code: "REGISTER_DISABLED", message: "当前未开放注册。" } });
             const username = typeof req.body?.username === "string" ? req.body.username.trim() : "";
             const password = typeof req.body?.password === "string" ? req.body.password : "";
             if (!isValidUsername(username)) return void res.status(400).json({ ok: false, error: { code: "INVALID_USERNAME", message: "用户名需为 3–32 位字母、数字、下划线或连字符。" } });
             if (password.length < 8) return void res.status(400).json({ ok: false, error: { code: "WEAK_PASSWORD", message: "密码至少 8 位。" } });
+            // 先查重再消费邀请码，避免用户名被占时白白作废一个码。
+            if (users!.findByUsername(username)) return void res.status(409).json({ ok: false, error: { code: "USERNAME_TAKEN", message: "该用户名已被占用。" } });
+            if (mode === "invite") {
+                const code = typeof req.body?.inviteCode === "string" ? req.body.inviteCode.trim() : "";
+                if (!code) return void res.status(400).json({ ok: false, error: { code: "INVITE_REQUIRED", message: "需要邀请码才能注册。" } });
+                if (!registration!.consumeInvite(code)) return void res.status(400).json({ ok: false, error: { code: "INVITE_INVALID", message: "邀请码无效、已用完或已过期。" } });
+            }
             const user = users!.create({ username, passwordHash: await hashPasswordAsync(password), mustChangePassword: false });
             if (!user) return void res.status(409).json({ ok: false, error: { code: "USERNAME_TAKEN", message: "该用户名已被占用。" } });
+            if (options?.database) writeAudit(options.database, user.id, "register", user.id, { mode });
             options?.onUserRegistered?.(user);
             signIn(res, user);
         });
@@ -207,6 +221,8 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         });
         if (options?.database) mountPricing(app, options.database, (req) => (req as AuthedRequest).user);
         if (options?.database) mountUsage(app, options.database, (req) => (req as AuthedRequest).user);
+        if (options?.database) mountAudit(app, options.database, (req) => (req as AuthedRequest).user);
+        if (registration) mountRegistration(app, registration, (req) => (req as AuthedRequest).user);
         if (options?.creditsFor) mountAdminUsers(app, { users: users!, creditsFor: options.creditsFor, actorOf: (req) => (req as AuthedRequest).user, database: options.database });
         // 分享：需要数据库、按用户读取画布，以及会话签名密钥来做验证码放行票据。
         if (options?.database && options.storageFor) {
