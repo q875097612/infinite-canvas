@@ -175,10 +175,10 @@ function DeleteAccountDialog({ open, onOpenChange, username }: { open: boolean; 
             <DialogHeader>
                 <DialogTitle>注销账号</DialogTitle>
             </DialogHeader>
-            <div className="space-y-3 text-sm">
+            <div className="space-y-4 text-sm">
                 <p className="m-0 leading-6">这会永久删除 <strong>{username}</strong> 的画布、素材、渠道配置与积分流水，<strong>无法恢复</strong>。想留一份请先导出数据。</p>
-                <div className="space-y-1.5">
-                    <Label htmlFor="delete-account-password" className="text-xs text-(--channel-secondary)">输入当前密码确认</Label>
+                <div className="space-y-2">
+                    <Label htmlFor="delete-account-password" className="block text-xs text-(--channel-secondary)">输入当前密码确认</Label>
                     <Input id="delete-account-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} aria-invalid={error ? true : undefined} />
                 </div>
                 {error ? <p role="alert" className="m-0 text-xs leading-5 text-destructive">{error}</p> : null}

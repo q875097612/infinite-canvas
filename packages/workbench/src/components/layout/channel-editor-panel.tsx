@@ -252,7 +252,7 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel, spo
                                                     placeholder={prices[model.name] === undefined ? "未定价" : undefined}
                                                     aria-label={`${model.name} 的积分单价`}
                                                     aria-invalid={prices[model.name] === undefined}
-                                                    className={`settings-network-field w-16 text-center text-xs! font-normal! ${prices[model.name] === undefined ? "text-(--channel-warning)" : ""}`}
+                                                    className={`settings-network-field w-20 text-center text-xs! font-normal! ${prices[model.name] === undefined ? "text-(--channel-warning)" : ""}`}
                                                     onBlur={(event) => void commitPrice(model.name, event.currentTarget.value)}
                                                     onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur(); }}
                                                 />
