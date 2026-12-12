@@ -1,5 +1,5 @@
-import { BookOpen, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
-import { useId, useRef, type ReactNode } from "react";
+import { BookOpen, ChevronDown, ChevronUp, FolderPlus, LoaderCircle, Plus, Send, SlidersHorizontal, Square, X } from "lucide-react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
@@ -22,6 +22,7 @@ import { CreationPromptEditor } from "./create-prompt-editor";
 import { CreateCreditHint, useCreditEstimate } from "./create-credit-hint";
 
 const createTypes = [["agent", "Agent 模式", "Agent"], ["image", "图片创作", "图片"], ["video", "视频创作", "视频"], ["audio", "音频创作", "音频"]] as const;
+const REFERENCE_BAR_COLLAPSED_KEY = "infinite-canvas:create-composer-reference-collapsed";
 
 type UpdateAiConfig = <K extends Exclude<keyof AiConfig, "channels">>(key: K, value: AiConfig[K]) => unknown;
 
@@ -45,6 +46,15 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     inline?: boolean;
 }) {
     const fileInput = useRef<HTMLInputElement>(null);
+    // 参考图栏在移动端会顶高整块输入框、遮住对话内容，允许收起并记住选择。
+    const [referenceBarCollapsed, setReferenceBarCollapsed] = useState(() => {
+        try { return localStorage.getItem(REFERENCE_BAR_COLLAPSED_KEY) === "1"; } catch { return false; }
+    });
+    const toggleReferenceBar = () => setReferenceBarCollapsed((prev) => {
+        const next = !prev;
+        try { localStorage.setItem(REFERENCE_BAR_COLLAPSED_KEY, next ? "1" : "0"); } catch { /* localStorage 不可用时只影响记忆 */ }
+        return next;
+    });
     // 输入框会在空白页和底部之间换位，按实例区分滑动指示条，避免跨位置飞入。
     const typeIndicatorId = useId();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -58,9 +68,19 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
     const credit = useCreditEstimate(config, type);
     return (
         <div className={inline ? "relative w-full" : "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background to-transparent px-3 pb-3 pt-12 sm:px-6 sm:pb-5"}>
-            <div className="pointer-events-auto mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]">
+            <div className="pointer-events-auto relative mx-auto max-w-[1000px] rounded-[24px] border bg-card px-3 pb-3 pt-3 sm:px-4 shadow-[0_16px_50px_rgba(0,0,0,0.09)]">
+                <button
+                    type="button"
+                    onClick={toggleReferenceBar}
+                    aria-label={referenceBarCollapsed ? "展开参考图栏" : "收起参考图栏"}
+                    title={referenceBarCollapsed ? "展开参考图栏" : "收起参考图栏"}
+                    className="absolute right-11 top-4 z-10 grid size-6 place-items-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground"
+                >
+                    {referenceBarCollapsed ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+                </button>
+                <motion.div initial={false} animate={{ height: referenceBarCollapsed ? 0 : "auto", opacity: referenceBarCollapsed ? 0 : 1 }} transition={{ duration: 0.18, ease: "easeOut" }} className="overflow-hidden">
                 <div
-                    className="flex min-h-[84px] items-center gap-3 overflow-x-auto px-1 py-2"
+                    className="flex min-h-[84px] items-center gap-3 overflow-x-auto px-1 py-2 pr-14"
                     onDragOver={(event) => event.preventDefault()}
                     onDrop={(event) => {
                         event.preventDefault();
@@ -103,6 +123,7 @@ export function CreateComposer({ type, onTypeChange, prompt, onPromptChange, ref
                         ))}
                     </TooltipProvider>
                 </div>
+                </motion.div>
                 <CreationPromptEditor
                     value={prompt}
                     references={references}
